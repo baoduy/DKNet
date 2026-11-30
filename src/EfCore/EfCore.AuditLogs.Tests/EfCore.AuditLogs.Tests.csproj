@@ -41,6 +41,8 @@
         <ProjectReference Include="..\DKNet.EfCore.AuditLogs\DKNet.EfCore.AuditLogs.csproj"/>
         <ProjectReference Include="..\DKNet.EfCore.DataAuthorization\DKNet.EfCore.DataAuthorization.csproj"/>
         <ProjectReference Include="..\DKNet.EfCore.Encryption\DKNet.EfCore.Encryption.csproj"/>
+        <!-- HookInstanceStateArchitectureTests scans every package that ships a SaveChanges hook. -->
+        <ProjectReference Include="..\DKNet.EfCore.Events\DKNet.EfCore.Events.csproj"/>
     </ItemGroup>
 
 </Project>
