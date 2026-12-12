@@ -32,6 +32,8 @@
     <ItemGroup>
         <ProjectReference Include="..\AspCore.Idempotency.ApiTests\AspCore.Idempotency.ApiTests.csproj"/>
         <ProjectReference Include="..\DKNet.AspCore.Idempotency\DKNet.AspCore.Idempotency.csproj"/>
+        <!-- Test-only: drives the filter with the real Result.Fail(..).Response() deferred failure (DRK-2637). -->
+        <ProjectReference Include="..\DKNet.AspCore.Extensions\DKNet.AspCore.Extensions.csproj"/>
     </ItemGroup>
 
 </Project>
