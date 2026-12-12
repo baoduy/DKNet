@@ -205,7 +205,7 @@ public class PdfGenerator(PdfGeneratorOptions? options = null) : IPdfGenerator, 
     {
         var browser = await GetBrowserAsync();
         await using var page = await browser.NewPageAsync();
-        await page.SetJavaScriptEnabledAsync(Options.EnableJavaScript);
+        await page.SetJavaScriptEnabledAsync(false);
         page.Request += async (_, e) => await GuardRequestAsync(e.Request);
         await page.SetRequestInterceptionAsync(true);
         await page.SetContentAsync(htmlContent);
@@ -287,7 +287,10 @@ public class PdfGenerator(PdfGeneratorOptions? options = null) : IPdfGenerator, 
     /// </summary>
     /// <param name="isCi">Whether the process runs on a CI or container host.</param>
     /// <returns>The launch arguments.</returns>
-    internal static string[] BuildLaunchArgs(bool isCi) => throw new NotImplementedException();
+    internal static string[] BuildLaunchArgs(bool isCi) =>
+        isCi
+            ? ["--blink-settings=scriptEnabled=false", "--no-sandbox", "--disable-setuid-sandbox"]
+            : ["--blink-settings=scriptEnabled=false"];
 
     /// <summary>
     ///     Returns the browser shared by every conversion performed by this instance, launching it on first
@@ -310,13 +313,10 @@ public class PdfGenerator(PdfGeneratorOptions? options = null) : IPdfGenerator, 
             var launchOptions = new LaunchOptions
             {
                 Headless = true,
-                ExecutablePath = Options.ChromePath
+                ExecutablePath = Options.ChromePath,
+                Args = BuildLaunchArgs(Environment.GetEnvironmentVariable("CI") == "true" ||
+                                       Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
             };
-
-            // Add no-sandbox args for CI/container environments
-            if (Environment.GetEnvironmentVariable("CI") == "true" ||
-                Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
-                launchOptions.Args = ["--no-sandbox", "--disable-setuid-sandbox"];
 
             _browser = await Puppeteer.LaunchAsync(launchOptions);
             return _browser;

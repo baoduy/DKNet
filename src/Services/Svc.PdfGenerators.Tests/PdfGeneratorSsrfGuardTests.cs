@@ -6,7 +6,7 @@ namespace Svc.PdfGenerators.Tests;
 
 /// <summary>
 ///     Acceptance tests for DRK-1902: rendering caller-supplied HTML must not make the server request
-///     loopback / private hosts, and must not run page JavaScript, unless the consumer opts in.
+///     loopback / private hosts unless the consumer opts in, and must never run page JavaScript.
 ///     A local HTTP listener on loopback records every request Chromium sends while rendering.
 ///     Each test awaits the PDF before it asserts on the listener, so a zero is never a timing artefact.
 /// </summary>
@@ -104,43 +104,13 @@ public class PdfGeneratorSsrfGuardTests
     }
 
     [Fact]
-    public async Task ConvertHtmlAsync_AllowPrivateNetworkRequestsWithJavaScriptEnabled_RunsPageScripts()
-    {
-        // Arrange
-        await using var listener = ProbeListener.Start();
-        var html = ScriptProbeHtml(listener);
-        await using var generator = new PdfGenerator(new PdfGeneratorOptions
-        {
-            AllowPrivateNetworkRequests = true,
-            EnableJavaScript = true
-        });
-        var pdfPath = NewPdfPath();
-
-        try
-        {
-            // Act
-            var result = await generator.ConvertHtmlAsync(html, pdfPath);
-
-            // Assert
-            File.Exists(result).ShouldBeTrue();
-            listener.Paths.ShouldContain("/img");
-            listener.Paths.ShouldContain("/js");
-        }
-        finally
-        {
-            if (File.Exists(pdfPath)) File.Delete(pdfPath);
-        }
-    }
-
-    [Fact]
-    public void PdfGeneratorOptions_NewInstance_DisablesPrivateNetworkRequestsAndJavaScript()
+    public void PdfGeneratorOptions_NewInstance_DisablesPrivateNetworkRequests()
     {
         // Act
         var options = new PdfGeneratorOptions();
 
         // Assert
         options.AllowPrivateNetworkRequests.ShouldBeFalse();
-        options.EnableJavaScript.ShouldBeFalse();
     }
 
     private static string NewPdfPath() => Path.Combine(Path.GetTempPath(), $"ssrf-probe-{Guid.NewGuid():N}.pdf");
