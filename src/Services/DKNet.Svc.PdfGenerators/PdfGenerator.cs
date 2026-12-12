@@ -285,7 +285,7 @@ public class PdfGenerator(PdfGeneratorOptions? options = null) : IPdfGenerator, 
     ///     Builds the Chromium launch arguments: script execution is always disabled, and the sandbox flags are
     ///     added on CI.
     /// </summary>
-    /// <param name="isCi">Whether the process runs on a CI or container host.</param>
+    /// <param name="isCi">Whether the <c>CI</c> or <c>GITHUB_ACTIONS</c> environment variable is <c>true</c>.</param>
     /// <returns>The launch arguments.</returns>
     internal static string[] BuildLaunchArgs(bool isCi) =>
         isCi
