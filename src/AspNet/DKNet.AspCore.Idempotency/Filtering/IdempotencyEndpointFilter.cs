@@ -3,6 +3,7 @@ using System.Text.Json;
 using DKNet.AspCore.Idempotency.Store;
 using DKNet.Fw.Extensions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
@@ -111,6 +112,9 @@ internal sealed class IdempotencyEndpointFilter(
 
     /// <summary>
     ///     Caches the response if the status code is configured for caching.
+    ///     An <see cref="IResult" /> whose status is decided only when it executes (one that is neither an
+    ///     <see cref="IStatusCodeHttpResult" /> nor an <see cref="EmptyHttpResult" />)
+    ///     is not cached, because it executes after every endpoint filter has returned.
     /// </summary>
     /// <param name="context">The endpoint filter invocation context containing HTTP context.</param>
     /// <param name="result">The result from the endpoint handler.</param>
@@ -123,6 +127,16 @@ internal sealed class IdempotencyEndpointFilter(
         IdempotentKeyInfo keyInfo,
         string requestId)
     {
+        if (result is IResult and not IStatusCodeHttpResult and not EmptyHttpResult)
+        {
+            logger.LogDebug(
+                "RequestId={RequestId}: Not caching response. Result {ResultType} decides its status code when it executes. Key={Key}",
+                requestId,
+                result.GetType().Name,
+                keyInfo.SafeKey);
+            return;
+        }
+
         var resultValue = result is IValueHttpResult v ? v.Value ?? result : result;
         var statusCode = result is IStatusCodeHttpResult r ? r.StatusCode : context.HttpContext.Response.StatusCode;
 
@@ -231,7 +245,8 @@ internal sealed class IdempotencyEndpointFilter(
     /// <remarks>
     ///     The filter creates a composite key from the HTTP method, route template, and idempotency key to support
     ///     the same key being used across different endpoints and methods. Only responses with configurable status codes
-    ///     are cached to prevent caching error responses.
+    ///     are cached to prevent caching error responses. An <see cref="IResult" /> whose status code is decided when it
+    ///     executes is not cached.
     /// </remarks>
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
