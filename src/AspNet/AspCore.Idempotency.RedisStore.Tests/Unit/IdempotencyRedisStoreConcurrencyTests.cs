@@ -118,9 +118,11 @@ public sealed class IdempotencyRedisStoreConcurrencyTests
             .ToArray();
         var results = await Task.WhenAll(tasks);
 
-        // Assert - never deleted, the stale entry is still the stored value, and at most one caller wins
+        // Assert - never deleted, the stale entry is still the only stored value (a single key proves the seed hit
+        // the store's real cache key), and at most one caller wins
         // (with this non-evicting fake: none).
         database.Verify(d => d.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+        backingStore.Count.ShouldBe(1);
         backingStore[cacheKey].ShouldBe(expiredJson);
         results.Count(r => !r.processed).ShouldBeLessThanOrEqualTo(1);
     }
