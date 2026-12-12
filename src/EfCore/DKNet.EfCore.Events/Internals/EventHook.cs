@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using DKNet.EfCore.Abstractions.Events;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
@@ -23,7 +24,10 @@ internal sealed class EventHook(
     private static readonly ConcurrentDictionary<(Type EntityType, string ComposedName), Type?> ResolvedEventTypeCache = new();
 
     private readonly IMapper? _mapper = mappers.FirstOrDefault();
-    private readonly HashSet<(object Entity, Type EventType)> _declaredEvents = [];
+    // Keyed by the save's own SnapshotContext, not shared per hook instance: a nested save on the same DbContext gets
+    // its own SnapshotContext, so it cannot clear or consume the outer save's declared events. A set whose save never
+    // reached AfterSaveAsync (cancelled, failed) is collected with its SnapshotContext.
+    private readonly ConditionalWeakTable<SnapshotContext, HashSet<(object Entity, Type EventType)>> _declaredEvents = new();
 
     #endregion
 
@@ -38,7 +42,7 @@ internal sealed class EventHook(
     /// <param name="cancellationToken"></param>
     public override Task BeforeSaveAsync(SnapshotContext context, CancellationToken cancellationToken = default)
     {
-        _declaredEvents.Clear();
+        var declaredEvents = new HashSet<(object Entity, Type EventType)>();
 
         foreach (var entry in context.Entities)
         {
@@ -62,10 +66,11 @@ internal sealed class EventHook(
 
                 // R5: two rules naming the same payload for the same operation raise it once
                 // (HashSet dedups on the entity instance + event type).
-                _declaredEvents.Add((entry.Entity, ResolveEventType(entry.Entity.GetType(), rule)));
+                declaredEvents.Add((entry.Entity, ResolveEventType(entry.Entity.GetType(), rule)));
             }
         }
 
+        _declaredEvents.AddOrUpdate(context, declaredEvents);
         return Task.CompletedTask;
     }
 
@@ -130,13 +135,16 @@ internal sealed class EventHook(
         var eventContext = new EventContext(context, _mapper);
         var events = eventContext.GetEvents().ToList();
 
-        if (_declaredEvents.Count > 0)
+        if (_declaredEvents.TryGetValue(context, out var declaredEvents))
+            _declaredEvents.Remove(context);
+
+        if (declaredEvents is { Count: > 0 })
         {
             if (_mapper is null)
                 throw new EventException(Result.Fail(
-                    $"Entity raised {_declaredEvents.Count} declared event(s) via [RaisesEvent], which map the entity onto the event type and therefore require an IMapper registration. Register one to use declared domain events."));
+                    $"Entity raised {declaredEvents.Count} declared event(s) via [RaisesEvent], which map the entity onto the event type and therefore require an IMapper registration. Register one to use declared domain events."));
 
-            events.AddRange(_declaredEvents.Select(d => _mapper.Map(d.Entity, d.Entity.GetType(), d.EventType)));
+            events.AddRange(declaredEvents.Select(d => _mapper.Map(d.Entity, d.Entity.GetType(), d.EventType)));
         }
 
         foreach (var publisher in eventPublishers)
@@ -153,7 +161,6 @@ internal sealed class EventHook(
         }
 
         eventContext.ClearEvents();
-        _declaredEvents.Clear();
     }
 
     #endregion

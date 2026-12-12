@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using DKNet.EfCore.Extensions.Snapshots;
 using DKNet.EfCore.Hooks;
 using Microsoft.EntityFrameworkCore;
@@ -15,7 +16,10 @@ internal sealed class EfCoreAuditHook(
 {
     #region Fields
 
-    private readonly Dictionary<Guid, List<AuditLogEntry>> _cache = [];
+    // Keyed by the save's own SnapshotContext, not the DbContext: a nested save on the same DbContext gets its own
+    // SnapshotContext, so it cannot overwrite or consume the outer save's pending entries. An entry whose save
+    // never reached AfterSaveAsync (cancelled, failed) is collected with its SnapshotContext.
+    private readonly ConditionalWeakTable<SnapshotContext, List<AuditLogEntry>> _cache = new();
 
     #endregion
 
@@ -25,17 +29,14 @@ internal sealed class EfCoreAuditHook(
     {
         await base.AfterSaveAsync(context, cancellationToken);
 
-        var logs = _cache.GetValueOrDefault(context.DbContext.ContextId.InstanceId);
-        if (logs is not { Count: > 0 }) return;
+        if (!_cache.TryGetValue(context, out var logs)) return;
 
-        _cache.Remove(context.DbContext.ContextId.InstanceId);
+        _cache.Remove(context);
         await PublishLogsAsync(context.DbContext, logs, cancellationToken);
     }
 
     public override Task BeforeSaveAsync(SnapshotContext context, CancellationToken cancellationToken = default)
     {
-        // Drop a pending entry left by an earlier save on this DbContext that never reached AfterSaveAsync.
-        _cache.Remove(context.DbContext.ContextId.InstanceId);
         StampCurrentUser(context);
 
         var logs = context.Entities
@@ -51,7 +52,7 @@ internal sealed class EfCoreAuditHook(
                 logs.Count,
                 context.DbContext.ContextId.InstanceId);
 
-        if (logs is { Count: > 0 }) _cache[context.DbContext.ContextId.InstanceId] = logs;
+        if (logs is { Count: > 0 }) _cache.AddOrUpdate(context, logs);
 
         return base.BeforeSaveAsync(context, cancellationToken);
     }
