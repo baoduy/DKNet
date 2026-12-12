@@ -111,11 +111,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behaviour):** `DKNet.EfCore.Extensions` `SaveChangesWithConcurrencyHandlingAsync` no longer reports
   success for a write it dropped. When the concurrency handler keeps answering `RetrySaveChanges` and the retries
   exceed `IEfCoreExceptionHandler.MaxRetryCount` (default `3`), the method now rethrows the last
-  `DbUpdateConcurrencyException`, with its original stack trace, instead of returning `0`. Both callers surface it:
-  `IRepositorySpec.SaveChangesAsync` throws, and the SlimBus auto-save interceptor fails the request instead of
-  returning the handler's success response for a change that was never persisted. `IgnoreChanges` still returns
-  `0` and `RethrowException` still rethrows on the first conflict. Callers that relied on `0` for an exhausted
-  conflict must now catch `DbUpdateConcurrencyException`.
+  `DbUpdateConcurrencyException`, with its original stack trace, instead of returning `0`. Every caller now sees
+  it: `IRepositorySpec.SaveChangesAsync` throws; the SlimBus auto-save interceptor fails the request instead of
+  returning the handler's success response for a change that was never persisted; and the `DKNet.AspCore.Extensions`
+  `MapDeleteById` endpoints answer `409 Conflict` instead of `204 No Content` for a delete that was never
+  persisted. `IgnoreChanges` still returns `0` and `RethrowException` still rethrows on the first conflict. Callers
+  that relied on `0` for an exhausted conflict must now catch `DbUpdateConcurrencyException`.
 - **Breaking, security-motivated:** `DKNet.Svc.PdfGenerators` no longer lets rendered HTML or Markdown make the
   server request internal hosts. Every request the page issues while rendering is now checked: a request to a
   loopback, unspecified, link-local (including `169.254.169.254` cloud metadata), private (RFC 1918), CGNAT or
