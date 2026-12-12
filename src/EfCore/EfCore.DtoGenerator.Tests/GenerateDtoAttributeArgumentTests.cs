@@ -36,6 +36,15 @@ public class GenerateDtoAttributeArgumentTests
         }
         """;
 
+    /// <summary>A DTO bound to a resolvable entity — proves the generator ran in a probe that expects absence.</summary>
+    private const string ValidDtoSource = """
+        namespace Probe.Dtos
+        {
+            [DKNet.EfCore.DtoGenerator.GenerateDto(typeof(Probe.Entities.Invoice))]
+            public partial record ValidDto;
+        }
+        """;
+
     #endregion
 
     #region Methods
@@ -65,26 +74,30 @@ public class GenerateDtoAttributeArgumentTests
     [Fact]
     public void TypeOfArrayType_IsNotAnEntity_GeneratesNoDto()
     {
-        // Arrange - typeof(Invoice[]) is not a named type, so there is no entity; ValidDto proves the run happened
-        const string dtoSource = """
+        // typeof(Invoice[]) is not a named type, so there is no entity
+        AssertOnlyValidDtoGenerated("""
             namespace Probe.Dtos
             {
                 [DKNet.EfCore.DtoGenerator.GenerateDto(typeof(Probe.Entities.Invoice[]))]
                 public partial record ArrayEntityDto;
-
-                [DKNet.EfCore.DtoGenerator.GenerateDto(typeof(Probe.Entities.Invoice))]
-                public partial record ValidDto;
             }
-            """;
+            """);
+    }
 
-        // Act
-        var (sources, exception) = Generate(dtoSource);
-
-        // Assert
-        exception.ShouldBeNull();
-        sources.ShouldContainKey("ValidDto.g.cs");
-        sources["ValidDto.g.cs"].ShouldContain("public int InvoiceId { get; init; }");
-        sources.ShouldNotContainKey("ArrayEntityDto.g.cs");
+    [Fact]
+    public void GenerateDtoOnMethod_IsNotATarget_GeneratesNoDtoAndDoesNotThrow()
+    {
+        // The probe attribute has no AttributeUsage, so it binds on a method; only types are targets
+        AssertOnlyValidDtoGenerated("""
+            namespace Probe.Dtos
+            {
+                public partial record HostDto
+                {
+                    [DKNet.EfCore.DtoGenerator.GenerateDto(typeof(Probe.Entities.Invoice))]
+                    public void Map() { }
+                }
+            }
+            """);
     }
 
     [Fact]
@@ -113,11 +126,26 @@ public class GenerateDtoAttributeArgumentTests
 
     #region Internals
 
-    private static (Dictionary<string, string> Sources, Exception? Exception) Generate(string dtoSource)
+    /// <summary>
+    /// Runs <paramref name="dtoSource"/> next to <see cref="ValidDtoSource"/> and asserts that ValidDto is the only
+    /// generated file and that the generator did not throw.
+    /// </summary>
+    private static void AssertOnlyValidDtoGenerated(string dtoSource)
+    {
+        // Act
+        var (sources, exception) = Generate(dtoSource, ValidDtoSource);
+
+        // Assert
+        exception.ShouldBeNull();
+        sources.Keys.ShouldBe(["ValidDto.g.cs"]);
+        sources["ValidDto.g.cs"].ShouldContain("public int InvoiceId { get; init; }");
+    }
+
+    private static (Dictionary<string, string> Sources, Exception? Exception) Generate(params string[] dtoSources)
     {
         var compilation = CSharpCompilation.Create(
             "ArgumentProbe",
-            [CSharpSyntaxTree.ParseText(AttributeAndEntitySource), CSharpSyntaxTree.ParseText(dtoSource)],
+            dtoSources.Prepend(AttributeAndEntitySource).Select(s => CSharpSyntaxTree.ParseText(s)),
             [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 

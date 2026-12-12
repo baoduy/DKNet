@@ -276,13 +276,14 @@ public sealed class DtoGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Converts a <c>string[]</c> argument value to a set. An absent or <c>null</c> array is an empty set.
+    /// Converts a <c>string[]</c> argument value to a set. An absent or <c>null</c> array is an empty set, and so
+    /// is a value that does not convert to <c>string[]</c>: the compiler reports it as an error constant with no value.
     /// </summary>
     /// <param name="value">The argument value.</param>
     /// <returns>The set of string elements.</returns>
     private static HashSet<string> ToStringSet(TypedConstant? value)
     {
-        return value is { Kind: TypedConstantKind.Array, IsNull: false } array
+        return value is { IsNull: false } array
             ? new HashSet<string>(array.Values.Select(element => element.Value).OfType<string>())
             : new HashSet<string>();
     }
