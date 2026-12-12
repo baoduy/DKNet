@@ -22,18 +22,21 @@ public static class EfSaveChangesExtension
     /// <param name="cancellationToken">A <see cref="CancellationToken" /> to observe while waiting for the task to complete.</param>
     /// <returns>
     ///     A <see cref="Task{Int32}" /> representing the asynchronous operation. The task result contains the number
-    ///     of state entries written to the underlying database. If the handler resolves the conflict with
-    ///     <see cref="EfConcurrencyResolution.IgnoreChanges" />, <c>0</c> is returned.
+    ///     of state entries written to the underlying database. <c>0</c> is returned for a conflict only when the
+    ///     handler resolves it with <see cref="EfConcurrencyResolution.IgnoreChanges" />.
     /// </returns>
     /// <remarks>
     ///     The method will loop and retry calls to <see cref="DbContext.SaveChangesAsync(CancellationToken)" />
     ///     when the handler returns <see cref="EfConcurrencyResolution.RetrySaveChanges" />. The number of retries
     ///     is limited by <see cref="IEfCoreExceptionHandler.MaxRetryCount" /> on the provided handler. If the retry
-    ///     count exceeds <see cref="IEfCoreExceptionHandler.MaxRetryCount" />, the method returns <c>0</c>.
+    ///     count exceeds <see cref="IEfCoreExceptionHandler.MaxRetryCount" />, the method rethrows the last
+    ///     <see cref="DbUpdateConcurrencyException" /> instead of dropping the pending changes.
     /// </remarks>
     /// <exception cref="DbUpdateConcurrencyException">
     ///     Thrown when a concurrency exception occurs and the handler returns
-    ///     <see cref="EfConcurrencyResolution.RethrowException" />.
+    ///     <see cref="EfConcurrencyResolution.RethrowException" />, or when the handler keeps returning
+    ///     <see cref="EfConcurrencyResolution.RetrySaveChanges" /> and the retry count exceeds
+    ///     <see cref="IEfCoreExceptionHandler.MaxRetryCount" />.
     /// </exception>
     public static async Task<int> SaveChangesWithConcurrencyHandlingAsync(
         this DbContext dbContext,
@@ -59,7 +62,7 @@ public static class EfSaveChangesExtension
                         return 0;
                     case EfConcurrencyResolution.RetrySaveChanges:
                         retryCount += 1;
-                        if (retryCount > handler.MaxRetryCount) return 0;
+                        if (retryCount > handler.MaxRetryCount) throw;
                         break;
                 }
             }
