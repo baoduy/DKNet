@@ -104,6 +104,72 @@ public sealed class IdempotencyRelationalStoreRoundTripTests : IAsyncLifetime
         _interceptor.Count.ShouldBe(1);
     }
 
+    // DRK-2642 D5 / R5: releasing a key whose row holds the in-flight reservation deletes it.
+    [Fact]
+    public async Task ReleaseKeyAsync_WhenRowHoldsReservation_DeletesRowSoNextCallerReserves()
+    {
+        // Arrange
+        IIdempotencyKeyStore store = _store;
+        var keyInfo = NewKeyInfo();
+        var reserved = await store.IsKeyProcessedAsync(keyInfo);
+        var whileReserved = await store.IsKeyProcessedAsync(keyInfo);
+        reserved.ShouldBe((false, null));
+        whileReserved.ShouldBe((true, null)); // the 102 reservation row is in place
+
+        // Act
+        await store.ReleaseKeyAsync(keyInfo);
+        var afterRelease = await store.IsKeyProcessedAsync(keyInfo);
+
+        // Assert - the row is gone, so this call reserved the key afresh.
+        afterRelease.ShouldBe((false, null));
+    }
+
+    // DRK-2642 D6 / R5: a completed response row is never deleted by a release.
+    [Fact]
+    public async Task ReleaseKeyAsync_WhenRowHoldsCompletedResponse_KeepsCachedResponse()
+    {
+        // Arrange
+        IIdempotencyKeyStore store = _store;
+        var keyInfo = NewKeyInfo();
+        await store.IsKeyProcessedAsync(keyInfo); // reserve
+        await store.MarkKeyAsProcessedAsync(keyInfo, new CachedResponse
+        {
+            StatusCode = 201,
+            Body = "{\"id\":1}",
+            ContentType = "application/json",
+            CreatedAt = DateTimeOffset.UtcNow,
+            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
+        });
+
+        // Act
+        await store.ReleaseKeyAsync(keyInfo);
+
+        // Assert
+        var (processed, response) = await store.IsKeyProcessedAsync(keyInfo);
+        processed.ShouldBeTrue();
+        response.ShouldNotBeNull();
+        response.StatusCode.ShouldBe(201);
+        response.Body.ShouldBe("{\"id\":1}");
+    }
+
+    // DRK-2642 D7: releasing an absent key is a no-op, and the key stays free for the next caller.
+    [Fact]
+    public async Task ReleaseKeyAsync_WhenKeyIsAbsent_DoesNothing()
+    {
+        // Arrange
+        IIdempotencyKeyStore store = _store;
+        var keyInfo = NewKeyInfo();
+
+        // Act
+        await Should.NotThrowAsync(() => store.ReleaseKeyAsync(keyInfo).AsTask());
+
+        // Assert
+        (await store.IsKeyProcessedAsync(keyInfo)).ShouldBe((false, null));
+    }
+
+    private static IdempotentKeyInfo NewKeyInfo() =>
+        new() { Endpoint = "/api/orders", Method = "POST", IdempotentKey = Guid.NewGuid().ToString() };
+
     #endregion
 }
 
