@@ -18,7 +18,7 @@ public class RepositorySpecExceptionHandlerMockTests(ITestOutputHelper output)
     #region Methods
 
     [Fact]
-    public async Task RepositorySpec_WhenDbContextThrowsConcurrencyException_ShouldCallExceptionHandler()
+    public async Task RepositorySpec_WhenDbContextThrowsConcurrencyException_ShouldRethrowWhenRetriesExhausted()
     {
         // Arrange
         // 1. Create a mock DbContext that throws DbUpdateConcurrencyException on SaveChangesAsync
@@ -57,11 +57,12 @@ public class RepositorySpecExceptionHandlerMockTests(ITestOutputHelper output)
         await repository.AddAsync(product);
 
         output.WriteLine("Attempting to save changes on RepositorySpec (should trigger exception)");
-        _ = await repository.SaveChangesAsync();
+        var thrown = await Should.ThrowAsync<DbUpdateConcurrencyException>(() => repository.SaveChangesAsync());
 
         // Assert
-        // 5. Ensure the ExceptionHandler.HandlingAsync got called
+        // 5. Ensure the ExceptionHandler.HandlingAsync got called and the exhausted conflict surfaced unchanged
         testHandler.WasCalled.ShouldBeTrue();
+        thrown.ShouldBeSameAs(concurrencyException);
         output.WriteLine("RepositorySpec exception handler was successfully called!");
     }
 
