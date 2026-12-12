@@ -282,6 +282,14 @@ public class PdfGenerator(PdfGeneratorOptions? options = null) : IPdfGenerator, 
     }
 
     /// <summary>
+    ///     Builds the Chromium launch arguments: script execution is always disabled, and the sandbox flags are
+    ///     added on CI.
+    /// </summary>
+    /// <param name="isCi">Whether the process runs on a CI or container host.</param>
+    /// <returns>The launch arguments.</returns>
+    internal static string[] BuildLaunchArgs(bool isCi) => throw new NotImplementedException();
+
+    /// <summary>
     ///     Returns the browser shared by every conversion performed by this instance, launching it on first
     ///     use and relaunching it if the previous instance is closed or disconnected (e.g. it crashed).
     ///     Concurrent callers are serialized so at most one browser process is ever launched at a time.
