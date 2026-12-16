@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using DKNet.EfCore.Extensions.Snapshots;
 using DKNet.EfCore.Hooks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -29,10 +30,10 @@ internal sealed class EfCoreAuditHook(
     // Keyed by the save's own SnapshotContext, not the DbContext: a nested save on the same DbContext gets its own
     // SnapshotContext, so it cannot overwrite or consume the outer save's pending entries. An entry whose save
     // never reached AfterSaveAsync (cancelled, failed) is collected with its SnapshotContext.
-    private readonly ConditionalWeakTable<SnapshotContext, List<(object Entity, AuditLogEntry Log)>> _cache = new();
+    private readonly ConditionalWeakTable<SnapshotContext, List<(SnapshotEntityEntry Entry, AuditLogEntry Log)>> _cache = new();
 
-    // Entities whose entry a save already published, keyed by reference. Weak, so a mark never keeps an entity alive.
-    private readonly ConditionalWeakTable<object, object?> _published = new();
+    // The change a save last published per entity, keyed by reference. Weak, so a mark never keeps an entity alive.
+    private readonly ConditionalWeakTable<object, PublishedChange> _published = new();
 
     #endregion
 
@@ -50,7 +51,7 @@ internal sealed class EfCoreAuditHook(
         if (logs.Count == 0) return;
 
         await PublishLogsAsync(context.DbContext, logs.ConvertAll(l => l.Log), cancellationToken);
-        MarkPublished(logs.ConvertAll(l => l.Entity));
+        MarkPublished(logs.ConvertAll(l => l.Entry));
     }
 
     public override Task BeforeSaveAsync(SnapshotContext context, CancellationToken cancellationToken = default)
@@ -60,9 +61,9 @@ internal sealed class EfCoreAuditHook(
 
         var logs = entries
             .Where(e => e.OriginalState is EntityState.Added or EntityState.Modified or EntityState.Deleted)
-            .Select(e => (e.Entity, Log: e.Entry.BuildAuditLog(e.OriginalState, option.Value.Behaviour, option.Value.PropertyPolicy)))
+            .Select(e => (Entry: e, Log: e.Entry.BuildAuditLog(e.OriginalState, option.Value.Behaviour, option.Value.PropertyPolicy)))
             .Where(l => l.Log is not null)
-            .Select(l => (l.Entity, l.Log!))
+            .Select(l => (l.Entry, l.Log!))
             .ToList();
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -102,23 +103,33 @@ internal sealed class EfCoreAuditHook(
     }
 
     /// <summary>
-    ///     True when a save nested inside this one already wrote the entry's row and published its entry: the row is
-    ///     no longer pending (Unchanged, or Detached after a delete) and this hook published the entity.
+    ///     True when a save nested inside this one already wrote the entry's row and published its entry: the row
+    ///     is no longer pending (Unchanged, or Detached after a delete) and this hook's mark for the entity holds the
+    ///     same change, the captured state and the current values. The mark is consumed. A mark left by an earlier,
+    ///     independent save never matches: the entity changed again since, or it would not be pending in this save.
     /// </summary>
     /// <param name="entry">The snapshot entry captured by the enclosing save.</param>
-    private bool IsWrittenByNestedSave(SnapshotEntityEntry entry) =>
-        entry.Entry.State is EntityState.Unchanged or EntityState.Detached && _published.TryGetValue(entry.Entity, out _);
+    private bool IsWrittenByNestedSave(SnapshotEntityEntry entry)
+    {
+        if (entry.Entry.State is not (EntityState.Unchanged or EntityState.Detached) ||
+            !_published.TryGetValue(entry.Entity, out var change) || !change.Matches(entry))
+            return false;
+
+        _published.Remove(entry.Entity);
+        return true;
+    }
 
     /// <summary>
     ///     Marks the entities a save just published, and drops them from every save still pending on this hook: the
     ///     enclosing save captured them before this nested save wrote them.
     /// </summary>
-    /// <param name="entities">The entities whose entries were just published.</param>
-    private void MarkPublished(List<object> entities)
+    /// <param name="entries">The snapshot entries whose audit entries were just published.</param>
+    private void MarkPublished(List<SnapshotEntityEntry> entries)
     {
-        var published = new HashSet<object>(entities, ReferenceEqualityComparer.Instance);
-        foreach (var entity in published) _published.AddOrUpdate(entity, null);
-        foreach (var (_, pending) in _cache) pending.RemoveAll(p => published.Contains(p.Entity));
+        foreach (var entry in entries) _published.AddOrUpdate(entry.Entity, PublishedChange.From(entry));
+
+        var published = new HashSet<object>(entries.Select(e => e.Entity), ReferenceEqualityComparer.Instance);
+        foreach (var (_, pending) in _cache) pending.RemoveAll(p => published.Contains(p.Entry.Entity));
     }
 
     /// <summary>
@@ -160,4 +171,16 @@ internal sealed class EfCoreAuditHook(
     }
 
     #endregion
+
+    /// <summary>The change a save published for an entity: its captured state and its values once saved.</summary>
+    /// <param name="State">The state the publishing save captured.</param>
+    /// <param name="Values">A copy of the entity's values right after the publishing save.</param>
+    private sealed record PublishedChange(EntityState State, PropertyValues Values)
+    {
+        public static PublishedChange From(SnapshotEntityEntry entry) =>
+            new(entry.OriginalState, entry.Entry.CurrentValues.Clone());
+
+        public bool Matches(SnapshotEntityEntry entry) =>
+            State == entry.OriginalState && Values.Properties.All(p => Equals(Values[p], entry.Entry.CurrentValues[p]));
+    }
 }

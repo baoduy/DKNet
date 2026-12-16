@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using DKNet.EfCore.Abstractions.Events;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.Extensions.Logging;
 
 namespace DKNet.EfCore.Events.Internals;
@@ -41,9 +42,9 @@ internal sealed class EventHook(
     // reached AfterSaveAsync (cancelled, failed) is collected with its SnapshotContext.
     private readonly ConditionalWeakTable<SnapshotContext, HashSet<(object Entity, Type EventType)>> _declaredEvents = new();
 
-    // Entities whose declared events a save already published, keyed by reference. Weak, so a mark never keeps an
-    // entity alive.
-    private readonly ConditionalWeakTable<object, object?> _published = new();
+    // The change a save last published declared events for, per entity, keyed by reference. Weak, so a mark never
+    // keeps an entity alive.
+    private readonly ConditionalWeakTable<object, PublishedChange> _published = new();
 
     #endregion
 
@@ -91,22 +92,34 @@ internal sealed class EventHook(
     }
 
     /// <summary>
-    ///     True when a save nested inside this one already wrote the entry's row and published its declared events:
-    ///     the row is no longer pending (Unchanged, or Detached after a delete) and this hook published the entity.
+    ///     True when a save nested inside this one already wrote the entry's row and published its declared events: the row
+    ///     is no longer pending (Unchanged, or Detached after a delete) and this hook's mark for the entity holds the
+    ///     same change, the captured state and the current values. The mark is consumed. A mark left by an earlier,
+    ///     independent save never matches: the entity changed again since, or it would not be pending in this save.
     /// </summary>
     /// <param name="entry">The snapshot entry captured by the enclosing save.</param>
-    private bool IsWrittenByNestedSave(SnapshotEntityEntry entry) =>
-        entry.Entry.State is EntityState.Unchanged or EntityState.Detached && _published.TryGetValue(entry.Entity, out _);
+    private bool IsWrittenByNestedSave(SnapshotEntityEntry entry)
+    {
+        if (entry.Entry.State is not (EntityState.Unchanged or EntityState.Detached) ||
+            !_published.TryGetValue(entry.Entity, out var change) || !change.Matches(entry))
+            return false;
+
+        _published.Remove(entry.Entity);
+        return true;
+    }
 
     /// <summary>
     ///     Marks the entities whose declared events a save just published, and drops them from every save still
     ///     pending on this hook: the enclosing save captured them before this nested save wrote them.
     /// </summary>
+    /// <param name="context">The snapshot of the save that published them.</param>
     /// <param name="declaredEvents">The declared events just published.</param>
-    private void MarkPublished(HashSet<(object Entity, Type EventType)> declaredEvents)
+    private void MarkPublished(SnapshotContext context, HashSet<(object Entity, Type EventType)> declaredEvents)
     {
         var published = new HashSet<object>(declaredEvents.Select(d => d.Entity), ReferenceEqualityComparer.Instance);
-        foreach (var entity in published) _published.AddOrUpdate(entity, null);
+        foreach (var entry in context.Entities.Where(e => published.Contains(e.Entity)))
+            _published.AddOrUpdate(entry.Entity, PublishedChange.From(entry));
+
         foreach (var (_, pending) in _declaredEvents) pending.RemoveWhere(p => published.Contains(p.Entity));
     }
 
@@ -196,9 +209,21 @@ internal sealed class EventHook(
             }
         }
 
-        if (declaredEvents is { Count: > 0 }) MarkPublished(declaredEvents);
+        if (declaredEvents is { Count: > 0 }) MarkPublished(context, declaredEvents);
         eventContext.ClearEvents();
     }
 
     #endregion
+
+    /// <summary>The change a save published for an entity: its captured state and its values once saved.</summary>
+    /// <param name="State">The state the publishing save captured.</param>
+    /// <param name="Values">A copy of the entity's values right after the publishing save.</param>
+    private sealed record PublishedChange(EntityState State, PropertyValues Values)
+    {
+        public static PublishedChange From(SnapshotEntityEntry entry) =>
+            new(entry.OriginalState, entry.Entry.CurrentValues.Clone());
+
+        public bool Matches(SnapshotEntityEntry entry) =>
+            State == entry.OriginalState && Values.Properties.All(p => Equals(Values[p], entry.Entry.CurrentValues[p]));
+    }
 }
