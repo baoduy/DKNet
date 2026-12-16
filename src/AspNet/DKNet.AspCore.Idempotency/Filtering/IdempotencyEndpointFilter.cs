@@ -111,7 +111,8 @@ internal sealed class IdempotencyEndpointFilter(
     ///     A <see cref="Results{TResult1,TResult2}" /> union is unwrapped first, so the result it carries decides.
     ///     An <see cref="IResult" /> whose status is decided only when it executes (one that is neither an
     ///     <see cref="IStatusCodeHttpResult" /> nor an <see cref="EmptyHttpResult" />)
-    ///     is not cached, because it executes after every endpoint filter has returned.
+    ///     is not cached, because it executes after every endpoint filter has returned. Nor is a result whose body
+    ///     the filter cannot capture (<see cref="CachedBodyKind.NotCacheable" />, for example server-sent events).
     /// </summary>
     /// <param name="context">The endpoint filter invocation context containing HTTP context.</param>
     /// <param name="result">The result from the endpoint handler.</param>
