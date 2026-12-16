@@ -134,6 +134,22 @@ public sealed class IdempotencyRedisStoreDecisionTests
     }
 
     [Fact]
+    public async Task IsKeyProcessedAsync_CompletedEntryWithNullBody_ReturnsNullBody()
+    {
+        // Arrange - DRK-2637 D9: a value-less response is stored with Body = null and must round-trip as null.
+        var completed = CreateResponse(204, DateTimeOffset.UtcNow.AddHours(1)) with { Body = null };
+        SetupReservationAttempt((RedisValue)Serialize(completed));
+
+        // Act
+        var result = await CreateStore().IsKeyProcessedAsync(MakeKey());
+
+        // Assert
+        result.processed.ShouldBeTrue();
+        result.response!.StatusCode.ShouldBe(204);
+        result.response.Body.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task IsKeyProcessedAsync_CollidesWithExpiredEntry_DeletesEntryAndRetriesReservation()
     {
         // Arrange - the pre-existing value is logically expired (IsExpired) though still physically present in
