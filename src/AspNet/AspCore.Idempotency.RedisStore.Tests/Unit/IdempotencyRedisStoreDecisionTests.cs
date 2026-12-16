@@ -198,5 +198,78 @@ public sealed class IdempotencyRedisStoreDecisionTests
             d => d.StringSetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), _options.Expiration), Times.Once);
     }
 
+    private string ExpectedRedisKey(IdempotentKeyInfo keyInfo) =>
+        $"{_options.CachePrefix}{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keyInfo.CompositeKey))).ToLowerInvariant()}";
+
+    /// <summary>
+    ///     Sets up the read of the current value and the conditional transaction a release runs (brief Q1: GET,
+    ///     then a MULTI/EXEC guarded by <see cref="Condition.StringEqual" /> on the value just read, so the delete
+    ///     only lands if the key still holds that exact in-flight reservation).
+    /// </summary>
+    private Mock<ITransaction> SetupRelease(RedisValue current)
+    {
+        _database.Setup(d => d.StringGetAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>())).ReturnsAsync(current);
+        var transaction = new Mock<ITransaction>();
+        transaction.Setup(t => t.ExecuteAsync(It.IsAny<CommandFlags>())).ReturnsAsync(true);
+        _database.Setup(d => d.CreateTransaction(It.IsAny<object?>())).Returns(transaction.Object);
+        return transaction;
+    }
+
+    // DRK-2642 D5 / R5: the in-flight reservation is deleted atomically, only while it is still that reservation.
+    [Fact]
+    public async Task ReleaseKeyAsync_WhenKeyHoldsReservation_DeletesItInConditionalTransaction()
+    {
+        // Arrange
+        var keyInfo = MakeKey();
+        var expectedKey = ExpectedRedisKey(keyInfo);
+        var reservationJson = Serialize(CreateResponse(102, DateTimeOffset.UtcNow.AddSeconds(30)));
+        var transaction = SetupRelease(reservationJson);
+        Condition? condition = null;
+        transaction.Setup(t => t.AddCondition(It.IsAny<Condition>())).Callback<Condition>(c => condition = c);
+
+        // Act
+        await ((IIdempotencyKeyStore)CreateStore()).ReleaseKeyAsync(keyInfo);
+
+        // Assert
+        _database.Verify(d => d.StringGetAsync(expectedKey, It.IsAny<CommandFlags>()), Times.Once);
+        condition.ShouldNotBeNull();
+        condition.ToString().ShouldBe(Condition.StringEqual(expectedKey, reservationJson).ToString());
+        transaction.Verify(t => t.KeyDeleteAsync(expectedKey, It.IsAny<CommandFlags>()), Times.Once);
+        transaction.Verify(t => t.ExecuteAsync(It.IsAny<CommandFlags>()), Times.Once);
+        _database.Verify(d => d.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+    }
+
+    // DRK-2642 D6 / R5: a completed response is never deleted.
+    [Fact]
+    public async Task ReleaseKeyAsync_WhenKeyHoldsCompletedResponse_DeletesNothing()
+    {
+        // Arrange
+        var transaction = SetupRelease(Serialize(CreateResponse(201, DateTimeOffset.UtcNow.AddHours(1))));
+
+        // Act
+        await ((IIdempotencyKeyStore)CreateStore()).ReleaseKeyAsync(MakeKey());
+
+        // Assert
+        transaction.Verify(t => t.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+        transaction.Verify(t => t.ExecuteAsync(It.IsAny<CommandFlags>()), Times.Never);
+        _database.Verify(d => d.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+    }
+
+    // DRK-2642 D7: releasing an absent key is a no-op.
+    [Fact]
+    public async Task ReleaseKeyAsync_WhenKeyIsAbsent_DeletesNothingAndDoesNotThrow()
+    {
+        // Arrange
+        var transaction = SetupRelease(RedisValue.Null);
+
+        // Act
+        await Should.NotThrowAsync(() => ((IIdempotencyKeyStore)CreateStore()).ReleaseKeyAsync(MakeKey()).AsTask());
+
+        // Assert
+        transaction.Verify(t => t.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+        transaction.Verify(t => t.ExecuteAsync(It.IsAny<CommandFlags>()), Times.Never);
+        _database.Verify(d => d.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+    }
+
     #endregion
 }
