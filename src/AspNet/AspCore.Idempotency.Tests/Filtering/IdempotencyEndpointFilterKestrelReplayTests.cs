@@ -69,7 +69,6 @@ public sealed class IdempotencyEndpointFilterKestrelReplayTests : IAsyncLifetime
         // Assert - both responses carry the same literal status, content type and body; the handler ran once
         var originalShape = await ShapeAsync(original);
         var replayShape = await ShapeAsync(replay);
-        TestContext.Current.TestOutputHelper?.WriteLine($"PROBE | {route} | {originalShape} | {replayShape}");
         originalShape.ShouldBe((expectedStatus, expectedContentType, expectedBody));
         replayShape.ShouldBe((expectedStatus, expectedContentType, expectedBody));
         _host.HandlerCalls[route].ShouldBe(1);

@@ -320,7 +320,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   executes with a status of 400 or more, its in-flight reservation is released before the response is sent, so an
   immediate retry runs the handler again; below 400 the reservation is kept until it expires. A `Results<…>` union
   is unwrapped first, so the result inside it decides the status and the cached body. Under `CachedResult` a replay
-  now returns the original status, `Content-Type` and body. A result that carries no value (`NoContent`, `Ok()`,
+  of an `IResult` (`TypedResults`, `Results`) now returns the original status, `Content-Type` and body; a plain value
+  returned without an `IResult` is still replayed as JSON, as before. A result that carries no value (`NoContent`, `Ok()`,
   `Result.Ok().Response()`, a `void` handler) is stored without a body and replayed with its status only; before,
   the replay carried a serialized copy of the result object, and a `204` replay failed with `500`. `Text`,
   `Content` and UTF-8 content results replay their raw text; before, they replayed a serialized copy of the result

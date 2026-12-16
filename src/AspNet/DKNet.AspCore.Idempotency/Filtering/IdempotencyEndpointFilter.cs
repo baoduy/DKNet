@@ -138,9 +138,10 @@ internal sealed class IdempotencyEndpointFilter(
             // Its status is known once it has executed: a failure releases the reservation before the response
             // is sent, so a retry runs again; below 400 the reservation is kept, as for any other result.
             var response = context.HttpContext.Response;
-            response.OnStarting(() => response.StatusCode >= StatusCodes.Status400BadRequest
-                ? TryReleaseAsync(keyInfo, requestId).AsTask()
-                : Task.CompletedTask);
+            if (!response.HasStarted)
+                response.OnStarting(() => response.StatusCode >= StatusCodes.Status400BadRequest
+                    ? TryReleaseAsync(keyInfo, requestId).AsTask()
+                    : Task.CompletedTask);
             return;
         }
 
@@ -246,7 +247,7 @@ internal sealed class IdempotencyEndpointFilter(
 
         return TypedResults.Text(
             body,
-            existingResult.response.ContentType,
+            CachedBodyResolver.ValidContentType(existingResult.response.ContentType, CachedBodyResolver.JsonContentType),
             statusCode: existingResult.response.StatusCode);
     }
 

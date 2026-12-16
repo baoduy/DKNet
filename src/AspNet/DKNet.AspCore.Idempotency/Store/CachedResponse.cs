@@ -18,14 +18,14 @@ public sealed record CachedResponse
     public required int StatusCode { get; init; }
 
     /// <summary>
-    ///     Gets the response body as a JSON string.
-    ///     Can be null for responses with no body (e.g., 204 No Content).
+    ///     Gets the response body: the value as a JSON string, or the raw text of a Text/Content result.
+    ///     Null for a response with no body (e.g., 204 No Content), which is replayed with its status code only.
     /// </summary>
     public required string? Body { get; init; }
 
     /// <summary>
-    ///     Gets the content type of the response.
-    ///     Defaults to "application/json" for most API responses.
+    ///     Gets the content type of the response: the result's own content type, else the default it is written
+    ///     with ("application/json; charset=utf-8", or "text/plain; charset=utf-8" for a Text/Content result).
     /// </summary>
     public required string ContentType { get; init; }
 

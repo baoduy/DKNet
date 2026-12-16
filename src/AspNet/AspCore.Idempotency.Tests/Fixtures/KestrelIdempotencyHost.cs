@@ -45,12 +45,10 @@ internal sealed class KestrelIdempotencyHost : IAsyncDisposable
     /// <summary>Starts a host on a free loopback port, with the endpoints <paramref name="map" /> adds.</summary>
     public static async Task<KestrelIdempotencyHost> StartAsync(
         IdempotentConflictHandling conflictHandling,
-        Action<KestrelIdempotencyHost, WebApplication> map,
-        Action<IServiceCollection>? configureServices = null)
+        Action<KestrelIdempotencyHost, WebApplication> map)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
-        configureServices?.Invoke(builder.Services);
         builder.Services.AddIdempotentKey(o => o.ConflictHandling = conflictHandling);
         var app = builder.Build();
 

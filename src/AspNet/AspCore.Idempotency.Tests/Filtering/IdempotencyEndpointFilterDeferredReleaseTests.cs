@@ -119,10 +119,29 @@ public sealed class IdempotencyEndpointFilterDeferredReleaseTests : IAsyncLifeti
         logger.Messages.ShouldContain(m => m.Level == LogLevel.Warning && m.Exception == store.ReleaseException);
     }
 
-    private static (EndpointFilterInvocationContext Context, StartingCallbacks Starting) CreateContextCapturingOnStarting()
+    [Fact]
+    public async Task InvokeAsync_WhenResponseHasAlreadyStarted_RegistersNothingAndDoesNotThrow()
+    {
+        // Arrange - a server refuses OnStarting once the response has started
+        var store = new FakeIdempotencyKeyStore();
+        var (context, starting) = CreateContextCapturingOnStarting(hasStarted: true);
+
+        // Act
+        var result = await CreateFilter(store).InvokeAsync(
+            context,
+            _ => ValueTask.FromResult<object?>(new DeferredStatusResult(StatusCodes.Status400BadRequest)));
+
+        // Assert
+        result.ShouldBeOfType<DeferredStatusResult>();
+        starting.Count.ShouldBe(0);
+        store.ReleaseCalls.ShouldBe(0);
+    }
+
+    private static (EndpointFilterInvocationContext Context, StartingCallbacks Starting) CreateContextCapturingOnStarting(
+        bool hasStarted = false)
     {
         var context = CreateContext(Guid.NewGuid().ToString());
-        var starting = new StartingCallbacks();
+        var starting = new StartingCallbacks(hasStarted);
         context.HttpContext.Features.Set<IHttpResponseFeature>(starting);
         return (context, starting);
     }
@@ -142,11 +161,19 @@ public sealed class IdempotencyEndpointFilterDeferredReleaseTests : IAsyncLifeti
     }
 
     /// <summary>Records <c>OnStarting</c> callbacks so a test can run them as the server would.</summary>
-    private sealed class StartingCallbacks : HttpResponseFeature
+    private sealed class StartingCallbacks(bool hasStarted) : HttpResponseFeature
     {
         private readonly List<(Func<object, Task> Callback, object State)> _callbacks = [];
 
-        public override void OnStarting(Func<object, Task> callback, object state) => _callbacks.Add((callback, state));
+        public int Count => _callbacks.Count;
+
+        public override bool HasStarted => hasStarted;
+
+        public override void OnStarting(Func<object, Task> callback, object state)
+        {
+            if (hasStarted) throw new InvalidOperationException("The response has already started.");
+            _callbacks.Add((callback, state));
+        }
 
         public async Task FireAsync()
         {
