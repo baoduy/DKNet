@@ -2,7 +2,8 @@ namespace EfCore.Events.Tests;
 
 /// <summary>
 ///     DRK-2695 R4: what a save published earlier never makes a later save skip its entity. Here a nesting hook writes
-///     the outer order with hooks disabled, so no hooked level publishes it and the outer save must.
+///     the outer order with hooks disabled, so no hooked level publishes it and the outer save must. Also covers a
+///     nested save that writes an entity with queued events but no declared ones.
 /// </summary>
 public class NestedSaveStaleMarkEventTests
 {
@@ -58,6 +59,27 @@ public class NestedSaveStaleMarkEventTests
 
         // Assert
         harness.Publisher.Published.OfType<OrderChangedEvent>().Count(e => e.DeliveryNote == "Leave at door").ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NestedSaveFromBeforeSave_EntityWithoutDeclaredEvents_PublishesQueuedEventOnce(bool nestingHookFirst)
+    {
+        // Arrange: Root declares no [RaisesEvent]; its event is queued with AddEvent.
+        await using var harness = await BeforeSaveNestingOrderHarness.CreateAsync(nestingHookFirst);
+        var root = new Root("Queued Root", "TestOwner");
+        var queued = new EntityAddedEvent { Id = root.Id, Name = root.Name };
+        root.AddEvent(queued);
+        harness.Db.Set<Root>().Add(root);
+        harness.Nesting.Mode = NestedOrderSaveMode.Hooked;
+
+        // Act
+        await harness.Db.SaveChangesAsync();
+
+        // Assert
+        harness.Publisher.Published.Count(e => ReferenceEquals(e, queued)).ShouldBe(1);
+        harness.Publisher.Published.OfType<OrderPlacedEvent>().Count(e => e.CompanyName == "Nested Pte Ltd").ShouldBe(1);
     }
 
     #endregion
