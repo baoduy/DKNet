@@ -303,6 +303,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Markdown or HTML before the call, and post-process the PDF through the path the call returns.
 
 ### Fixed
+- `DKNet.EfCore.AuditLogs` and `DKNet.EfCore.Events` now publish each row change once when a hook's `BeforeSaveAsync`
+  starts a nested `SaveChangesAsync` on the same `DbContext` (DRK-2695). The nested save also writes the outer save's
+  still-pending entities, so both save levels saw them, and one insert, update or delete published its audit entry and
+  its `[RaisesEvent]` declared event twice, in either hook registration order. The nested level's copy is kept,
+  because that save wrote the row. Events queued with `AddEvent` were already published once and are unchanged, and
+  so is the hook contract every other hook sees. See [DKNet.EfCore.AuditLogs](DKNet.EfCore.AuditLogs/index.md) and
+  [DKNet.EfCore.Events](DKNet.EfCore.Events/index.md).
 - `DKNet.Svc.BlobStorage.AzureStorage` now stores the caller's `ContentType` when it saves a blob (DRK-2486). The
   adapter used to drop it and Azure stored every blob as `application/octet-stream`, so `GetAsync` and
   `ListItemsAsync` returned that instead of what was saved. Both `SaveAsync` overloads now send `ContentType` as the
