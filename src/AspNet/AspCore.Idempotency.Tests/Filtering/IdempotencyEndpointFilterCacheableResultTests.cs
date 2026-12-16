@@ -37,8 +37,6 @@ public class IdempotencyEndpointFilterCacheableResultTests
             store,
             Options.Create(new IdempotencyOptions()),
             NullLogger<IdempotencyEndpointFilter>.Instance);
-        var httpContext = new DefaultHttpContext { Request = { Method = "POST", Path = "/api/orders" } };
-        httpContext.Request.Headers["X-Idempotency-Key"] = "order-42";
         object? result = handlerResult switch
         {
             "TypedResults.Created" => TypedResults.Created("/api/orders/1", new { id = 1 }),
@@ -50,16 +48,86 @@ public class IdempotencyEndpointFilterCacheableResultTests
 
         // Act
         await filter.InvokeAsync(
-            EndpointFilterInvocationContext.Create(httpContext),
+            CreateContext(),
             _ => ValueTask.FromResult(result));
 
         // Assert
         store.MarkedStatusCodes.ShouldBe([expectedStatusCode]);
     }
 
+    [Fact]
+    public async Task InvokeAsync_WhenUnionSuccessArmIsRetried_ReplaysInnerCreatedBodyWith201()
+    {
+        // Arrange - D7 success arm: the union is unwrapped, so the inner Created<T> decides status and body.
+        var options = Options.Create(new IdempotencyOptions { ConflictHandling = IdempotentConflictHandling.CachedResult });
+        var filter = new IdempotencyEndpointFilter(
+            new IdempotencyInMemoryStore(options, NullLogger<IdempotencyInMemoryStore>.Instance),
+            options,
+            NullLogger<IdempotencyEndpointFilter>.Instance);
+        var handlerCalls = 0;
+        EndpointFilterDelegate next = _ =>
+        {
+            handlerCalls++;
+            Results<Created<OrderDto>, NotFound> union = TypedResults.Created("/api/orders/1", new OrderDto(1));
+            return ValueTask.FromResult<object?>(union);
+        };
+
+        // Act
+        await filter.InvokeAsync(CreateContext(), next);
+        var replay = await filter.InvokeAsync(CreateContext(), next);
+
+        // Assert
+        handlerCalls.ShouldBe(1);
+        var content = replay.ShouldBeOfType<ContentHttpResult>();
+        content.StatusCode.ShouldBe(StatusCodes.Status201Created);
+        content.ResponseContent.ShouldBe("{\"id\":1}");
+    }
+
+    [Theory]
+    [InlineData("Results<Created, NotFound> NotFound arm")]
+    [InlineData("Results<Created, deferred IResult> deferred arm")]
+    public async Task InvokeAsync_WhenUnionFailureArmIsReturned_DoesNotMarkKeyAsProcessed(string handlerResult)
+    {
+        // Arrange - D7 failure arms: a 404 arm is outside the cacheable range, a deferred arm has no known status.
+        var store = new MarkRecordingStore();
+        var filter = new IdempotencyEndpointFilter(
+            store,
+            Options.Create(new IdempotencyOptions()),
+            NullLogger<IdempotencyEndpointFilter>.Instance);
+        object result = handlerResult.Contains("NotFound arm", StringComparison.Ordinal)
+            ? (Results<Created<OrderDto>, NotFound>)TypedResults.NotFound()
+            : (Results<Created<OrderDto>, DeferredFailureResult>)new DeferredFailureResult();
+
+        // Act
+        var returned = await filter.InvokeAsync(CreateContext(), _ => ValueTask.FromResult<object?>(result));
+
+        // Assert
+        returned.ShouldBeSameAs(result);
+        store.MarkedStatusCodes.ShouldBeEmpty();
+    }
+
+    private static EndpointFilterInvocationContext CreateContext()
+    {
+        var httpContext = new DefaultHttpContext { Request = { Method = "POST", Path = "/api/orders" } };
+        httpContext.Request.Headers["X-Idempotency-Key"] = "order-42";
+        return EndpointFilterInvocationContext.Create(httpContext);
+    }
+
     #endregion
 
     #region Nested Types
+
+    public sealed record OrderDto(int Id);
+
+    /// <summary>An <see cref="IResult" /> that only sets its status when executed.</summary>
+    public sealed class DeferredFailureResult : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext)
+        {
+            httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return Task.CompletedTask;
+        }
+    }
 
     private sealed class MarkRecordingStore : IIdempotencyKeyStore
     {

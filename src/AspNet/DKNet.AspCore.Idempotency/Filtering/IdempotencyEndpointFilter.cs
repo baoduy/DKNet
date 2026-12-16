@@ -112,6 +112,7 @@ internal sealed class IdempotencyEndpointFilter(
 
     /// <summary>
     ///     Caches the response if the status code is configured for caching.
+    ///     A <see cref="Results{TResult1,TResult2}" /> union is unwrapped first, so the result it carries decides.
     ///     An <see cref="IResult" /> whose status is decided only when it executes (one that is neither an
     ///     <see cref="IStatusCodeHttpResult" /> nor an <see cref="EmptyHttpResult" />)
     ///     is not cached, because it executes after every endpoint filter has returned.
@@ -127,6 +128,9 @@ internal sealed class IdempotencyEndpointFilter(
         IdempotentKeyInfo keyInfo,
         string requestId)
     {
+        // A Results<T1, ...> union carries the real result inside; cache that, not the wrapper.
+        while (result is INestedHttpResult nested) result = nested.Result;
+
         if (result is IResult and not IStatusCodeHttpResult and not EmptyHttpResult)
         {
             logger.LogDebug(
