@@ -15,19 +15,25 @@ namespace AspCore.Idempotency.NpgsqlStore.Tests.Integration;
 public sealed class IdempotencyNullBodyStoreTests(ApiFixture fixture)
 {
     [Fact]
-    public async Task MarkKeyAsProcessedAsync_WithNullBody_ReadsBackNullBody()
+    public async Task MarkKeyAsProcessedAsync_OkWithoutValue_ReadsBackNullBody()
     {
+        // Arrange - Ok() with no value: status 200, stored without a body
+        var keyInfo = new IdempotentKeyInfo { Method = "PUT", Endpoint = "/API/ORDERS/{ID}", IdempotentKey = Guid.NewGuid().ToString() };
         var store = fixture.Services.GetRequiredService<IIdempotencyKeyStore>();
-        var keyInfo = new IdempotentKeyInfo { Endpoint = "/API/ITEMS", Method = "POST", IdempotentKey = Guid.NewGuid().ToString("N") };
-        var now = DateTimeOffset.UtcNow;
+        var reserved = await store.IsKeyProcessedAsync(keyInfo);
 
-        await store.IsKeyProcessedAsync(keyInfo);
-        await store.MarkKeyAsProcessedAsync(keyInfo,
-            new CachedResponse { StatusCode = 204, Body = null, ContentType = "", CreatedAt = now, ExpiresAt = now.AddMinutes(5) });
-        var (processed, response) = await store.IsKeyProcessedAsync(keyInfo);
+        // Act
+        await store.MarkKeyAsProcessedAsync(keyInfo, new CachedResponse
+        {
+            StatusCode = 200, Body = null, ContentType = "application/json",
+            CreatedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
+        });
+        var replayed = await store.IsKeyProcessedAsync(keyInfo);
 
-        processed.ShouldBeTrue();
-        response!.StatusCode.ShouldBe(204);
-        response.Body.ShouldBeNull();
+        // Assert
+        reserved.processed.ShouldBeFalse();
+        replayed.response.ShouldNotBeNull();
+        replayed.response.Body.ShouldBeNull();
+        replayed.response.StatusCode.ShouldBe(200);
     }
 }
