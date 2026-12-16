@@ -53,6 +53,7 @@ public sealed class IdempotencyEndpointFilterKestrelReplayTests : IAsyncLifetime
     [InlineData("/text", 200, PlainText, "hello")]
     [InlineData("/content", 200, "text/html", "<p>x</p>")]
     [InlineData("/utf8-content", 200, PlainText, "hi")]
+    [InlineData("/string", 200, PlainText, "hello")]
     public async Task InvokeAsync_WhenResponseIsReplayed_ReturnsOriginalStatusContentTypeAndBody(
         string route,
         int expectedStatus,
@@ -72,6 +73,22 @@ public sealed class IdempotencyEndpointFilterKestrelReplayTests : IAsyncLifetime
         originalShape.ShouldBe((expectedStatus, expectedContentType, expectedBody));
         replayShape.ShouldBe((expectedStatus, expectedContentType, expectedBody));
         _host.HandlerCalls[route].ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_WhenServerSentEventsAreRetried_NeverReplaysAnEmptySuccess()
+    {
+        // Arrange - D12: the event stream is not cacheable, so its reservation is kept (status below 400)
+        var key = Guid.NewGuid().ToString();
+
+        // Act
+        using var original = await _host!.PostAsync("/sse", key);
+        using var retry = await _host.PostAsync("/sse", key);
+
+        // Assert
+        (await ShapeAsync(original)).ShouldBe((200, "text/event-stream", "data: 1\n\ndata: 2\n\n"));
+        retry.StatusCode.ShouldBe(System.Net.HttpStatusCode.Conflict);
+        _host.HandlerCalls["/sse"].ShouldBe(1);
     }
 
     private static async Task<(int Status, string? ContentType, string Body)> ShapeAsync(HttpResponseMessage response) =>
@@ -104,6 +121,16 @@ public sealed class IdempotencyEndpointFilterKestrelReplayTests : IAsyncLifetime
             .RequiredIdempotentKey();
         app.MapPost("/utf8-content", () => host.Handled("/utf8-content", TypedResults.Text("hi"u8)))
             .RequiredIdempotentKey();
+        app.MapPost("/string", () => host.Handled("/string", "hello")).RequiredIdempotentKey();
+        app.MapPost("/sse", () => host.Handled("/sse", TypedResults.ServerSentEvents(Events())))
+            .RequiredIdempotentKey();
+    }
+
+    private static async IAsyncEnumerable<string> Events()
+    {
+        yield return "1";
+        await Task.Yield();
+        yield return "2";
     }
 
     #endregion

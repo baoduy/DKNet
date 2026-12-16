@@ -320,13 +320,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   executes with a status of 400 or more, its in-flight reservation is released before the response is sent, so an
   immediate retry runs the handler again; below 400 the reservation is kept until it expires. A `Results<…>` union
   is unwrapped first, so the result inside it decides the status and the cached body. Under `CachedResult` a replay
-  of an `IResult` (`TypedResults`, `Results`) now returns the original status, `Content-Type` and body; a plain value
-  returned without an `IResult` is still replayed as JSON, as before. A result that carries no value (`NoContent`, `Ok()`,
-  `Result.Ok().Response()`, a `void` handler) is stored without a body and replayed with its status only; before,
-  the replay carried a serialized copy of the result object, and a `204` replay failed with `500`. `Text`,
-  `Content` and UTF-8 content results replay their raw text; before, they replayed a serialized copy of the result
-  object as `application/json`. A value is still replayed as JSON, now with the result's own `Content-Type` (for
-  example a custom media type passed to `TypedResults.Json`).
+  now returns the original status, `Content-Type` and body. Every result falls into one of four classes. A result
+  known to write no body (`Ok()`, `Created()`, `Accepted()`, `NoContent()`, `StatusCode(..)`, the body-less error
+  results, `Result.Ok().Response()`, a `void` handler, or a value result whose value is `null`) is stored without a
+  body and replayed with its status only; before, the replay carried a serialized copy of the result object, and a
+  `204` replay failed with `500`. `Text`, `Content`, UTF-8 content results and a handler that returns a bare
+  `string` replay their raw text; before, they replayed JSON. A value is still replayed as JSON, now with the
+  result's own `Content-Type` (for example a custom media type passed to `TypedResults.Json`). Any other result,
+  such as `TypedResults.ServerSentEvents(..)`, is not cached: a same-key retry gets the in-flight `409` instead of
+  an empty `200`.
 - `DKNet.EfCore.AuditLogs` and `DKNet.EfCore.Events` now publish each row change once when a hook's `BeforeSaveAsync`
   starts a nested `SaveChangesAsync` on the same `DbContext` (DRK-2695). The nested save also writes the outer save's
   still-pending entities, so both save levels saw them, and one insert, update or delete published its audit entry and

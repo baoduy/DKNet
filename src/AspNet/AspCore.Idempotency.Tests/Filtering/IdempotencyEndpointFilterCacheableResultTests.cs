@@ -31,6 +31,7 @@ public class IdempotencyEndpointFilterCacheableResultTests
     [InlineData(KnownStatusResult.OkWithoutValue, 200, null)]
     [InlineData(KnownStatusResult.OkWithNullValue, 200, null)]
     [InlineData(KnownStatusResult.Text, 200, "hello")]
+    [InlineData(KnownStatusResult.BareString, 200, "hello")]
     [InlineData(KnownStatusResult.PlainDto, 200, "{\"id\":1}")]
     [InlineData(KnownStatusResult.Null, 200, "null")]
     public async Task InvokeAsync_WhenResultStatusIsKnownBeforeExecution_MarksKeyAsProcessedWithThatStatusAndBody(
@@ -57,6 +58,7 @@ public class IdempotencyEndpointFilterCacheableResultTests
             KnownStatusResult.OkWithoutValue => TypedResults.Ok(),
             KnownStatusResult.OkWithNullValue => TypedResults.Ok<OrderDto?>(null),
             KnownStatusResult.Text => TypedResults.Text("hello"),
+            KnownStatusResult.BareString => "hello",
             KnownStatusResult.PlainDto => new { id = 1 },
             KnownStatusResult.Null => null,
             _ => throw new ArgumentOutOfRangeException(nameof(handlerResult), handlerResult, null)
@@ -144,6 +146,7 @@ public class IdempotencyEndpointFilterCacheableResultTests
         OkWithoutValue,
         OkWithNullValue,
         Text,
+        BareString,
         PlainDto,
         Null
     }

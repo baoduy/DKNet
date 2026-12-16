@@ -164,6 +164,17 @@ internal sealed class IdempotencyEndpointFilter(
             return;
         }
 
+        // A body the filter cannot capture is never replayed; the reservation is kept, as for any result below 400.
+        if (CachedBodyResolver.Classify(result) == CachedBodyKind.NotCacheable)
+        {
+            logger.LogDebug(
+                "RequestId={RequestId}: Not caching response. Result {ResultType} writes a body that cannot be cached. Key={Key}",
+                requestId,
+                result!.GetType().Name,
+                keyInfo.SafeKey);
+            return;
+        }
+
         await CacheResponseAsync(result, statusCode, keyInfo, requestId)
             .ConfigureAwait(false);
     }
