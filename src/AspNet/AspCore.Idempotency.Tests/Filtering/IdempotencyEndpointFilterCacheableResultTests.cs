@@ -24,6 +24,7 @@ public class IdempotencyEndpointFilterCacheableResultTests
     [Theory]
     [InlineData("TypedResults.Created", 201)]
     [InlineData("Results union nested in a Results union, Created arm", 201)]
+    [InlineData("Results union, EmptyHttpResult arm", 200)]
     [InlineData("TypedResults.Json (null status)", 200)]
     [InlineData("EmptyHttpResult (void handler)", 200)]
     [InlineData("plain DTO", 200)]
@@ -44,6 +45,7 @@ public class IdempotencyEndpointFilterCacheableResultTests
             "Results union nested in a Results union, Created arm" =>
                 (Results<Results<Created<OrderDto>, NotFound>, BadRequest>)
                 (Results<Created<OrderDto>, NotFound>)TypedResults.Created("/api/orders/1", new OrderDto(1)),
+            "Results union, EmptyHttpResult arm" => (Results<EmptyHttpResult, NotFound>)EmptyHttpResult.Instance,
             "TypedResults.Json (null status)" => TypedResults.Json(new { id = 1 }),
             "EmptyHttpResult (void handler)" => EmptyHttpResult.Instance,
             "plain DTO" => new { id = 1 },
