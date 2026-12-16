@@ -82,5 +82,25 @@ public class NestedSaveStaleMarkEventTests
         harness.Publisher.Published.OfType<OrderPlacedEvent>().Count(e => e.CompanyName == "Nested Pte Ltd").ShouldBe(1);
     }
 
+    // DRK-2696 B1: a mark from an earlier save must not match a later save's forced-Modified row that a
+    // hooks-disabled nested save wrote with the same values.
+    [Fact]
+    public async Task HooksDisabledNestedSave_ForcedModifiedSameValuesAfterEarlierUpdate_PublishesUpdatedEventAgain()
+    {
+        // Arrange
+        await using var harness = await BeforeSaveNestingOrderHarness.CreateAsync(true);
+        var outer = await harness.AddSavedOrderAsync();
+        outer.UpdateDeliveryNote("Leave at door");
+        await harness.Db.SaveChangesAsync();
+        harness.Db.Entry(outer).State = EntityState.Modified;
+        harness.Nesting.Mode = NestedOrderSaveMode.HooksDisabled;
+
+        // Act
+        await harness.Db.SaveChangesAsync();
+
+        // Assert
+        harness.Publisher.Published.OfType<OrderChangedEvent>().Count(e => e.DeliveryNote == "Leave at door").ShouldBe(2);
+    }
+
     #endregion
 }

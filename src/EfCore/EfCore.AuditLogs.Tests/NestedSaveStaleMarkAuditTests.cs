@@ -62,5 +62,24 @@ public class NestedSaveStaleMarkAuditTests
         harness.Publisher.Received.Count(e => Equals(e.Keys["Id"], outer.Id) && e.Action == AuditLogAction.Updated).ShouldBe(2);
     }
 
+    // DRK-2696 B1: a mark from an earlier save must not match a later save's forced-Modified row that a
+    // hooks-disabled nested save wrote with the same values.
+    [Fact]
+    public async Task HooksDisabledNestedSave_ForcedModifiedSameValuesAfterEarlierUpdate_PublishesUpdatedEntryAgain()
+    {
+        // Arrange
+        await using var harness = await BeforeSaveNestingHarness.CreateAsync(true);
+        var outer = await harness.PrepareOuterAsync(AuditLogAction.Updated);
+        await harness.Db.SaveChangesAsync();
+        harness.Db.Entry(outer).State = EntityState.Modified;
+        harness.Nesting.Mode = NestedSaveMode.HooksDisabled;
+
+        // Act
+        await harness.Db.SaveChangesAsync();
+
+        // Assert
+        harness.Publisher.Received.Count(e => Equals(e.Keys["Id"], outer.Id) && e.Action == AuditLogAction.Updated).ShouldBe(2);
+    }
+
     #endregion
 }
