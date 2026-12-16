@@ -3,13 +3,12 @@
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 // </copyright>
 
-using System.Security.Claims;
+using AspCore.Idempotency.Tests.Fixtures;
 using DKNet.AspCore.Idempotency;
 using DKNet.AspCore.Idempotency.Filtering;
-using DKNet.AspCore.Idempotency.Store;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.Extensions.Logging;
+using static AspCore.Idempotency.Tests.Fixtures.FilterHarness;
 
 namespace AspCore.Idempotency.Tests.Filtering;
 
@@ -121,68 +120,13 @@ public class IdempotencyEndpointFilterLogSanitizationTests
         logger.Messages.ShouldAllBe(m => !m.Message.Contains('\n') && !m.Message.Contains('\r'));
     }
 
-    private static ClaimsPrincipal AuthenticatedUser(string userId)
-    {
-        var identity = new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, userId)],
-            "TestAuth");
-        return new ClaimsPrincipal(identity);
-    }
-
-    private static EndpointFilterInvocationContext CreateContext(string idempotencyKey, ClaimsPrincipal? user = null)
-    {
-        var httpContext = new DefaultHttpContext
-        {
-            Request = { Method = "POST", Path = "/api/orders" }
-        };
-        httpContext.Request.Headers["X-Idempotency-Key"] = idempotencyKey;
-        if (user is not null) httpContext.User = user;
-
-        return EndpointFilterInvocationContext.Create(httpContext);
-    }
-
     #endregion
 
     #region Nested Types
 
-    private sealed class FakeIdempotencyKeyStore : IIdempotencyKeyStore
-    {
-        public (bool processed, CachedResponse? response) ProcessedResult { get; set; } = (false, null);
-
-        public bool ThrowOnMarkProcessed { get; set; }
-
-        public ValueTask<(bool processed, CachedResponse? response)> IsKeyProcessedAsync(IdempotentKeyInfo keyInfo) =>
-            ValueTask.FromResult(ProcessedResult);
-
-        public ValueTask MarkKeyAsProcessedAsync(IdempotentKeyInfo keyInfo, CachedResponse cachedResponse)
-        {
-            if (ThrowOnMarkProcessed) throw new InvalidOperationException("store unavailable");
-            return ValueTask.CompletedTask;
-        }
-    }
-
     private sealed class CyclicNode
     {
         public CyclicNode? Self { get; set; }
-    }
-
-    private sealed class CapturingLogger : ILogger<IdempotencyEndpointFilter>
-    {
-        private readonly List<(LogLevel Level, string Message)> _messages = [];
-
-        public IReadOnlyList<(LogLevel Level, string Message)> Messages => _messages;
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter) =>
-            _messages.Add((logLevel, formatter(state, exception)));
     }
 
     #endregion

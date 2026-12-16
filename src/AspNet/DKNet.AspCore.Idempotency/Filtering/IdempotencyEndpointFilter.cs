@@ -127,13 +127,19 @@ internal sealed class IdempotencyEndpointFilter(
         var statusCode = result is IStatusCodeHttpResult r ? r.StatusCode : context.HttpContext.Response.StatusCode;
 
         // Check if status code should be cached
-        if (!ShouldCacheStatusCode(statusCode ?? StatusCodes.Status200OK))
+        var effectiveStatusCode = statusCode ?? StatusCodes.Status200OK;
+        if (!ShouldCacheStatusCode(effectiveStatusCode))
         {
             logger.LogDebug(
                 "RequestId={RequestId}: Not caching response. StatusCode={StatusCode} is not configured for caching. Key={Key}",
                 requestId,
                 statusCode,
                 keyInfo.SafeKey);
+
+            // A failed request releases its reservation so a retry runs again. A status below 400 keeps it:
+            // the command may have committed, and a re-run is worse than a 409.
+            if (effectiveStatusCode >= StatusCodes.Status400BadRequest)
+                await TryReleaseAsync(keyInfo, requestId).ConfigureAwait(false);
             return;
         }
 
@@ -164,7 +170,8 @@ internal sealed class IdempotencyEndpointFilter(
     }
 
     /// <summary>
-    ///     Handles a duplicate request by either returning a 409 Conflict or the cached response.
+    ///     Handles a duplicate request by returning a 409 Conflict or the cached response. A duplicate whose
+    ///     original is still in flight always gets a 409 saying it is still being processed.
     /// </summary>
     /// <param name="existingResult">The result from the cache containing the duplicate flag and cached response.</param>
     /// <param name="keyInfo">The idempotency key for logging.</param>
@@ -181,21 +188,21 @@ internal sealed class IdempotencyEndpointFilter(
             keyInfo.SafeKey,
             _options.ConflictHandling);
 
+        if (existingResult.response is null)
+        {
+            logger.LogWarning(
+                "RequestId={RequestId}: Returning 409 Conflict, the original request is still in flight. Key={Key}",
+                requestId,
+                keyInfo.SafeKey);
+            return TypedResults.Problem(
+                $"The request with the same idempotent key `{keyInfo.SafeKey}` is still being processed.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
         if (_options.ConflictHandling == IdempotentConflictHandling.ConflictResponse)
         {
             logger.LogWarning(
                 "RequestId={RequestId}: Returning 409 Conflict for duplicate request. Key={Key}",
-                requestId,
-                keyInfo.SafeKey);
-            return TypedResults.Problem(
-                $"The request with the same idempotent key `{keyInfo.SafeKey}` has already been processed.",
-                statusCode: StatusCodes.Status409Conflict);
-        }
-
-        if (existingResult.response is null)
-        {
-            logger.LogWarning(
-                "RequestId={RequestId}: Cached response metadata missing for idempotency key: {Key}",
                 requestId,
                 keyInfo.SafeKey);
             return TypedResults.Problem(
@@ -256,8 +263,17 @@ internal sealed class IdempotencyEndpointFilter(
             requestId,
             idempotencyKeyInfo.SafeKey);
 
-        // Process the request
-        var result = await next(context).ConfigureAwait(false);
+        // Process the request; a handler that throws releases its reservation so a retry runs again.
+        object? result;
+        try
+        {
+            result = await next(context).ConfigureAwait(false);
+        }
+        catch
+        {
+            await TryReleaseAsync(idempotencyKeyInfo, requestId).ConfigureAwait(false);
+            throw;
+        }
 
         // Cache the response if appropriate
         await CacheResponseIfApplicableAsync(context, result, idempotencyKeyInfo, requestId)
@@ -278,6 +294,29 @@ internal sealed class IdempotencyEndpointFilter(
             return true;
 
         return _options.AdditionalCacheableStatusCodes.Contains(statusCode);
+    }
+
+    /// <summary>
+    ///     Releases the key's in-flight reservation. A release failure is logged and swallowed, so it never
+    ///     replaces the handler's own exception or result; the reservation then expires on its own.
+    /// </summary>
+    /// <param name="keyInfo">The idempotency key whose reservation is released.</param>
+    /// <param name="requestId">The request identifier for logging.</param>
+    /// <returns>A completed task.</returns>
+    private async ValueTask TryReleaseAsync(IdempotentKeyInfo keyInfo, string requestId)
+    {
+        try
+        {
+            await store.ReleaseKeyAsync(keyInfo).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "RequestId={RequestId}: Failed to release the in-flight reservation. Key={Key}",
+                requestId,
+                keyInfo.SafeKey);
+        }
     }
 
     /// <summary>

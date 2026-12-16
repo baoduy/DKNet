@@ -205,7 +205,7 @@ public class PdfGenerator(PdfGeneratorOptions? options = null) : IPdfGenerator, 
     {
         var browser = await GetBrowserAsync();
         await using var page = await browser.NewPageAsync();
-        await page.SetJavaScriptEnabledAsync(Options.EnableJavaScript);
+        await page.SetJavaScriptEnabledAsync(false);
         page.Request += async (_, e) => await GuardRequestAsync(e.Request);
         await page.SetRequestInterceptionAsync(true);
         await page.SetContentAsync(htmlContent);
@@ -282,6 +282,17 @@ public class PdfGenerator(PdfGeneratorOptions? options = null) : IPdfGenerator, 
     }
 
     /// <summary>
+    ///     Builds the Chromium launch arguments: script execution is always disabled, and the sandbox flags are
+    ///     added on CI.
+    /// </summary>
+    /// <param name="isCi">Whether the <c>CI</c> or <c>GITHUB_ACTIONS</c> environment variable is <c>true</c>.</param>
+    /// <returns>The launch arguments.</returns>
+    internal static string[] BuildLaunchArgs(bool isCi) =>
+        isCi
+            ? ["--blink-settings=scriptEnabled=false", "--no-sandbox", "--disable-setuid-sandbox"]
+            : ["--blink-settings=scriptEnabled=false"];
+
+    /// <summary>
     ///     Returns the browser shared by every conversion performed by this instance, launching it on first
     ///     use and relaunching it if the previous instance is closed or disconnected (e.g. it crashed).
     ///     Concurrent callers are serialized so at most one browser process is ever launched at a time.
@@ -302,13 +313,10 @@ public class PdfGenerator(PdfGeneratorOptions? options = null) : IPdfGenerator, 
             var launchOptions = new LaunchOptions
             {
                 Headless = true,
-                ExecutablePath = Options.ChromePath
+                ExecutablePath = Options.ChromePath,
+                Args = BuildLaunchArgs(Environment.GetEnvironmentVariable("CI") == "true" ||
+                                       Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
             };
-
-            // Add no-sandbox args for CI/container environments
-            if (Environment.GetEnvironmentVariable("CI") == "true" ||
-                Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
-                launchOptions.Args = ["--no-sandbox", "--disable-setuid-sandbox"];
 
             _browser = await Puppeteer.LaunchAsync(launchOptions);
             return _browser;

@@ -136,6 +136,34 @@ internal sealed class IdempotencyRedisStore : IIdempotencyKeyStore
             cacheKey);
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    ///     Reads the current value, then deletes it in a <c>MULTI/EXEC</c> transaction guarded by
+    ///     <see cref="Condition.StringEqual" /> on that exact value: the delete only lands while the key still
+    ///     holds the in-flight reservation just read, so a concurrent completion is never removed.
+    ///     ponytail: a handler that outlives <see cref="IdempotencyOptions.InFlightReservationTimeout" /> may
+    ///     release a successor's reclaimed reservation (same exposure as today's expiry reclaim). Add a
+    ///     per-reservation token to the sentinel if that window matters.
+    /// </remarks>
+    public async ValueTask ReleaseKeyAsync(IdempotentKeyInfo keyInfo)
+    {
+        var cacheKey = SanitizeKey(keyInfo.CompositeKey);
+
+        var current = await _database.StringGetAsync(cacheKey).ConfigureAwait(false);
+        if (current.IsNullOrEmpty) return;
+
+        var existing = JsonSerializer.Deserialize<CachedResponse>((string)current!, _options.JsonSerializerOptions);
+        if (existing?.StatusCode != ReservationStatusCode) return;
+
+        var transaction = _database.CreateTransaction();
+        transaction.AddCondition(Condition.StringEqual(cacheKey, current));
+        // Queued, not awaited: a transaction command completes only once ExecuteAsync runs.
+        _ = transaction.KeyDeleteAsync(cacheKey);
+        var released = await transaction.ExecuteAsync().ConfigureAwait(false);
+
+        _logger.LogDebug("Release of in-flight reservation applied={Released}: {Key}", released, cacheKey);
+    }
+
     /// <summary>
     ///     Sanitizes an idempotency key for use as a Redis key by hashing it.
     ///     Hashing guarantees structurally distinct composite keys never collapse onto the same Redis key.

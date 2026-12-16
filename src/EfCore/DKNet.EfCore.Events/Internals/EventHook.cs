@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using DKNet.EfCore.Abstractions.Events;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
@@ -7,6 +8,18 @@ using Microsoft.Extensions.Logging;
 
 namespace DKNet.EfCore.Events.Internals;
 
+/// <summary>
+///     Publishes the events entities queued with <c>AddEvent</c> and the <c>[RaisesEvent]</c> declared events of
+///     every changed entity, after the save.
+/// </summary>
+/// <remarks>
+///     Each row change raises its declared events once, even when a hook saves the same DbContext again from its
+///     BeforeSave: that nested save also writes the outer save's still-pending entities, so both save levels see them.
+///     The nested level's events are kept, because that save wrote the row. An entity it raised events for is dropped
+///     from the outer level's pending declared events (this hook ran first), or skipped by the outer level's
+///     BeforeSave (the nesting hook ran first). Queued events are published once already: the first level to publish
+///     them clears the entity's queue.
+/// </remarks>
 internal sealed class EventHook(
     IEnumerable<IEventPublisher> eventPublishers,
     IEnumerable<IMapper> mappers,
@@ -23,7 +36,25 @@ internal sealed class EventHook(
     private static readonly ConcurrentDictionary<(Type EntityType, string ComposedName), Type?> ResolvedEventTypeCache = new();
 
     private readonly IMapper? _mapper = mappers.FirstOrDefault();
-    private readonly HashSet<(object Entity, Type EventType)> _declaredEvents = [];
+    // Keyed by the save's own SnapshotContext, not shared per hook instance: a nested save on the same DbContext gets
+    // its own SnapshotContext, so it cannot clear or consume the outer save's declared events. A set whose save never
+    // reached AfterSaveAsync (cancelled, failed) is collected with its SnapshotContext.
+    private readonly ConditionalWeakTable<SnapshotContext, HashSet<(object Entity, Type EventType)>> _declaredEvents = new();
+
+    // When this hook last published declared events for an entity, keyed by reference. Weak, so a mark never keeps an
+    // entity alive. A mark counts only inside a save that started before it (IsWrittenByNestedSave).
+    private readonly ConditionalWeakTable<object, StrongBox<long>> _published = new();
+
+    // The innermost save in flight on this async flow. DbContext.SavingChanges sets it inside EF's async
+    // SaveChangesAsync, so EF's own method exit restores the enclosing save's frame on every path, a throw included.
+    // SavedChanges/SaveChangesFailed pop it for a synchronous save.
+    private readonly AsyncLocal<SaveFrame?> _currentSave = new();
+
+    // The DbContexts whose save events this hook follows.
+    private readonly ConditionalWeakTable<DbContext, DbContext> _followed = new();
+
+    // Counts publish marks; a save records the count when it starts.
+    private long _clock;
 
     #endregion
 
@@ -38,7 +69,8 @@ internal sealed class EventHook(
     /// <param name="cancellationToken"></param>
     public override Task BeforeSaveAsync(SnapshotContext context, CancellationToken cancellationToken = default)
     {
-        _declaredEvents.Clear();
+        var declaredEvents = new HashSet<(object Entity, Type EventType)>();
+        var saveStartedAt = FollowSaves(context.DbContext);
 
         foreach (var entry in context.Entities)
         {
@@ -50,7 +82,7 @@ internal sealed class EventHook(
                 _ => null,
             };
 
-            if (operation is null) continue;
+            if (operation is null || IsWrittenByNestedSave(entry, saveStartedAt)) continue;
 
             foreach (var rule in GetRaisesEventAttributes(entry.Entity.GetType()))
             {
@@ -62,11 +94,59 @@ internal sealed class EventHook(
 
                 // R5: two rules naming the same payload for the same operation raise it once
                 // (HashSet dedups on the entity instance + event type).
-                _declaredEvents.Add((entry.Entity, ResolveEventType(entry.Entity.GetType(), rule)));
+                declaredEvents.Add((entry.Entity, ResolveEventType(entry.Entity.GetType(), rule)));
             }
         }
 
+        _declaredEvents.AddOrUpdate(context, declaredEvents);
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    ///     True when a save nested inside this one already wrote the entry's row and published its declared events: the row
+    ///     is no longer pending (Unchanged, or Detached after a delete) and this hook marked the entity after this save
+    ///     started. A mark made before this save started belongs to an earlier, independent save and never counts, so
+    ///     a mark stops counting once the outermost save around the nested save that made it ends.
+    /// </summary>
+    /// <param name="entry">The snapshot entry captured by the enclosing save.</param>
+    /// <param name="saveStartedAt">
+    ///     The mark count when this save started; 0 on the first save this hook follows, which starts before the hook
+    ///     can subscribe.
+    /// </param>
+    private bool IsWrittenByNestedSave(SnapshotEntityEntry entry, long saveStartedAt) =>
+        entry.Entry.State is EntityState.Unchanged or EntityState.Detached &&
+        _published.TryGetValue(entry.Entity, out var markedAt) && markedAt.Value > saveStartedAt;
+
+    /// <summary>
+    ///     Subscribes once per DbContext to its save events and returns when the current save started. A hook is
+    ///     first resolved inside its first save, after that save's <c>SavingChanges</c> fired, so the first save
+    ///     reports 0 and accepts any mark: the hook made none on this DbContext before it.
+    /// </summary>
+    /// <param name="db">The DbContext being saved.</param>
+    private long FollowSaves(DbContext db)
+    {
+        if (_followed.TryAdd(db, db))
+        {
+            db.SavingChanges += (_, _) => _currentSave.Value = new SaveFrame(_clock, _currentSave.Value);
+            db.SavedChanges += (_, _) => _currentSave.Value = _currentSave.Value?.Outer;
+            db.SaveChangesFailed += (_, _) => _currentSave.Value = _currentSave.Value?.Outer;
+        }
+
+        return _currentSave.Value?.StartedAt ?? 0;
+    }
+
+    /// <summary>
+    ///     Marks the entities whose declared events a save just published, and drops them from every save still
+    ///     pending on this hook: the enclosing save captured them before this nested save wrote them.
+    /// </summary>
+    /// <param name="declaredEvents">The declared events just published.</param>
+    private void MarkPublished(HashSet<(object Entity, Type EventType)> declaredEvents)
+    {
+        var markedAt = new StrongBox<long>(++_clock);
+        var published = new HashSet<object>(declaredEvents.Select(d => d.Entity), ReferenceEqualityComparer.Instance);
+        foreach (var entity in published) _published.AddOrUpdate(entity, markedAt);
+
+        foreach (var (_, pending) in _declaredEvents) pending.RemoveWhere(p => published.Contains(p.Entity));
     }
 
     /// <summary>
@@ -130,13 +210,16 @@ internal sealed class EventHook(
         var eventContext = new EventContext(context, _mapper);
         var events = eventContext.GetEvents().ToList();
 
-        if (_declaredEvents.Count > 0)
+        if (_declaredEvents.TryGetValue(context, out var declaredEvents))
+            _declaredEvents.Remove(context);
+
+        if (declaredEvents is { Count: > 0 })
         {
             if (_mapper is null)
                 throw new EventException(Result.Fail(
-                    $"Entity raised {_declaredEvents.Count} declared event(s) via [RaisesEvent], which map the entity onto the event type and therefore require an IMapper registration. Register one to use declared domain events."));
+                    $"Entity raised {declaredEvents.Count} declared event(s) via [RaisesEvent], which map the entity onto the event type and therefore require an IMapper registration. Register one to use declared domain events."));
 
-            events.AddRange(_declaredEvents.Select(d => _mapper.Map(d.Entity, d.Entity.GetType(), d.EventType)));
+            events.AddRange(declaredEvents.Select(d => _mapper.Map(d.Entity, d.Entity.GetType(), d.EventType)));
         }
 
         foreach (var publisher in eventPublishers)
@@ -152,9 +235,16 @@ internal sealed class EventHook(
             }
         }
 
+        if (declaredEvents is { Count: > 0 }) MarkPublished(declaredEvents);
         eventContext.ClearEvents();
-        _declaredEvents.Clear();
     }
 
     #endregion
+
+    /// <summary>A save in flight: when it started and the save it is nested in.</summary>
+    /// <param name="StartedAt">
+    ///     The mark count when the save started: every mark above it was made inside the save.
+    /// </param>
+    /// <param name="Outer">The enclosing save in flight, or <c>null</c>.</param>
+    private sealed record SaveFrame(long StartedAt, SaveFrame? Outer);
 }

@@ -117,6 +117,27 @@ internal sealed class IdempotencyInMemoryStore : IIdempotencyKeyStore
         return ValueTask.CompletedTask;
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    ///     Removes the entry with a value-matched <c>TryRemove</c>, so it only lands while the key still holds
+    ///     the exact reservation just read; a concurrent completion is never removed.
+    ///     ponytail: a handler that outlives <see cref="IdempotencyOptions.InFlightReservationTimeout" /> may
+    ///     release a successor's reclaimed reservation (same exposure as today's expiry reclaim). Add a
+    ///     per-reservation token to the sentinel if that window matters.
+    /// </remarks>
+    public ValueTask ReleaseKeyAsync(IdempotentKeyInfo keyInfo)
+    {
+        var cacheKey = SanitizeKey(keyInfo.CompositeKey);
+
+        if (_store.TryGetValue(cacheKey, out var existing) && existing.StatusCode == ReservationStatusCode)
+        {
+            _store.TryRemove(new KeyValuePair<string, CachedResponse>(cacheKey, existing));
+            _logger.LogDebug("Released in-flight reservation for key: {CacheKey}", cacheKey);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
     private CachedResponse NewReservation()
     {
         var now = DateTimeOffset.UtcNow;
