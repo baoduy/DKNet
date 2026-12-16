@@ -146,9 +146,16 @@ internal sealed class IdempotencyEndpointFilter(
             return;
         }
 
-        // An IResult with no value (NoContent, Ok(), EmptyHttpResult) has no body to replay.
-        var hasBody = result is not IResult or IValueHttpResult;
-        var resultValue = result is IValueHttpResult v ? v.Value ?? result : result;
+        // An IResult with no value (NoContent, Ok(), Ok<T>(null), EmptyHttpResult) has no body to replay.
+        // A Text/Content result (IContentTypeHttpResult without a value) is cached as it was before.
+        var hasBody = result switch
+        {
+            IValueHttpResult valueResult => valueResult.Value is not null,
+            IContentTypeHttpResult => true,
+            IResult => false,
+            _ => true
+        };
+        var resultValue = result is IValueHttpResult v ? v.Value : result;
         var statusCode = result is IStatusCodeHttpResult r ? r.StatusCode : context.HttpContext.Response.StatusCode;
 
         // Check if status code should be cached
@@ -195,7 +202,10 @@ internal sealed class IdempotencyEndpointFilter(
     /// <param name="existingResult">The result from the cache containing the duplicate flag and cached response.</param>
     /// <param name="keyInfo">The idempotency key for logging.</param>
     /// <param name="requestId">The request identifier for logging.</param>
-    /// <returns>A problem response or the cached response text result.</returns>
+    /// <returns>
+    ///     A problem response, the cached response text result, or a status-only result when the cached body is
+    ///     <c>null</c>.
+    /// </returns>
     private object? HandleDuplicateRequest(
         (bool processed, CachedResponse? response) existingResult,
         IdempotentKeyInfo keyInfo,

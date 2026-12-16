@@ -29,6 +29,9 @@ public class IdempotencyEndpointFilterCacheableResultTests
     [InlineData(KnownStatusResult.Empty, 200, null)]
     [InlineData(KnownStatusResult.NoContent, 204, null)]
     [InlineData(KnownStatusResult.OkWithoutValue, 200, null)]
+    [InlineData(KnownStatusResult.OkWithNullValue, 200, null)]
+    // Text/Content results keep their pre-DRK-2637 cached body (the serialized result); left open for a follow-up.
+    [InlineData(KnownStatusResult.Text, 200, "{\"responseContent\":\"hello\",\"contentType\":null,\"statusCode\":null}")]
     [InlineData(KnownStatusResult.PlainDto, 200, "{\"id\":1}")]
     [InlineData(KnownStatusResult.Null, 200, "null")]
     public async Task InvokeAsync_WhenResultStatusIsKnownBeforeExecution_MarksKeyAsProcessedWithThatStatusAndBody(
@@ -53,6 +56,8 @@ public class IdempotencyEndpointFilterCacheableResultTests
             KnownStatusResult.Empty => EmptyHttpResult.Instance,
             KnownStatusResult.NoContent => TypedResults.NoContent(),
             KnownStatusResult.OkWithoutValue => TypedResults.Ok(),
+            KnownStatusResult.OkWithNullValue => TypedResults.Ok<OrderDto?>(null),
+            KnownStatusResult.Text => TypedResults.Text("hello"),
             KnownStatusResult.PlainDto => new { id = 1 },
             KnownStatusResult.Null => null,
             _ => throw new ArgumentOutOfRangeException(nameof(handlerResult), handlerResult, null)
@@ -138,6 +143,8 @@ public class IdempotencyEndpointFilterCacheableResultTests
         Empty,
         NoContent,
         OkWithoutValue,
+        OkWithNullValue,
+        Text,
         PlainDto,
         Null
     }
