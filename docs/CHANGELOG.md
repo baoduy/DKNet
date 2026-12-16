@@ -294,6 +294,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [DKNet.AspCore.Extensions](DKNet.AspCore.Extensions/index.md).
 
 ### Fixed
+- `DKNet.AspCore.Idempotency` no longer records a failed request as a processed one (DRK-2637). The endpoint
+  filter decides what to cache before the handler's result executes. A result that sets its status only when it
+  executes — the `ErrorResponseResult` that `Result.Fail(..).Response()` returns, or any other `IResult` that is
+  neither an `IStatusCodeHttpResult` nor an `EmptyHttpResult` — used to be stored as a processed `200 "{}"`, so a
+  same-key retry got `409` or, under `CachedResult`, a fake `200`. Such a result is now not recorded, and a retry
+  runs the handler again once the in-flight reservation expires. A `Results<…>` union is unwrapped first, so the
+  result inside it decides the status and the cached body. A result that carries no value (`NoContent`, `Ok()`,
+  `Result.Ok().Response()`, a `void` handler) is now stored without a body and replayed under `CachedResult` with
+  its original status only. Before, the replay carried a serialized copy of the result object, and a `204` replay
+  failed with `500`. A result with a value is cached and replayed exactly as before.
 - `DKNet.Svc.BlobStorage.AzureStorage` now stores the caller's `ContentType` when it saves a blob (DRK-2486). The
   adapter used to drop it and Azure stored every blob as `application/octet-stream`, so `GetAsync` and
   `ListItemsAsync` returned that instead of what was saved. Both `SaveAsync` overloads now send `ContentType` as the

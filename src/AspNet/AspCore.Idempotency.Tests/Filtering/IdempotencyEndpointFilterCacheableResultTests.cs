@@ -22,18 +22,21 @@ public class IdempotencyEndpointFilterCacheableResultTests
     #region Methods
 
     [Theory]
-    [InlineData("TypedResults.Created", 201)]
-    [InlineData("Results union nested in a Results union, Created arm", 201)]
-    [InlineData("Results union, EmptyHttpResult arm", 200)]
-    [InlineData("TypedResults.Json (null status)", 200)]
-    [InlineData("EmptyHttpResult (void handler)", 200)]
-    [InlineData("plain DTO", 200)]
-    [InlineData("null", 200)]
-    public async Task InvokeAsync_WhenResultStatusIsKnownBeforeExecution_MarksKeyAsProcessedWithThatStatus(
-        string handlerResult,
-        int expectedStatusCode)
+    [InlineData(KnownStatusResult.Created, 201, "{\"id\":1}")]
+    [InlineData(KnownStatusResult.CreatedInNestedUnion, 201, "{\"id\":1}")]
+    [InlineData(KnownStatusResult.EmptyInUnion, 200, null)]
+    [InlineData(KnownStatusResult.JsonWithNullStatus, 200, "{\"id\":1}")]
+    [InlineData(KnownStatusResult.Empty, 200, null)]
+    [InlineData(KnownStatusResult.NoContent, 204, null)]
+    [InlineData(KnownStatusResult.OkWithoutValue, 200, null)]
+    [InlineData(KnownStatusResult.PlainDto, 200, "{\"id\":1}")]
+    [InlineData(KnownStatusResult.Null, 200, "null")]
+    public async Task InvokeAsync_WhenResultStatusIsKnownBeforeExecution_MarksKeyAsProcessedWithThatStatusAndBody(
+        KnownStatusResult handlerResult,
+        int expectedStatusCode,
+        string? expectedBody)
     {
-        // Arrange
+        // Arrange - a value-less IResult is stored with a null body (D8); a value is serialized as before.
         var store = new MarkRecordingStore();
         var filter = new IdempotencyEndpointFilter(
             store,
@@ -41,15 +44,18 @@ public class IdempotencyEndpointFilterCacheableResultTests
             NullLogger<IdempotencyEndpointFilter>.Instance);
         object? result = handlerResult switch
         {
-            "TypedResults.Created" => TypedResults.Created("/api/orders/1", new { id = 1 }),
-            "Results union nested in a Results union, Created arm" =>
+            KnownStatusResult.Created => TypedResults.Created("/api/orders/1", new { id = 1 }),
+            KnownStatusResult.CreatedInNestedUnion =>
                 (Results<Results<Created<OrderDto>, NotFound>, BadRequest>)
                 (Results<Created<OrderDto>, NotFound>)TypedResults.Created("/api/orders/1", new OrderDto(1)),
-            "Results union, EmptyHttpResult arm" => (Results<EmptyHttpResult, NotFound>)EmptyHttpResult.Instance,
-            "TypedResults.Json (null status)" => TypedResults.Json(new { id = 1 }),
-            "EmptyHttpResult (void handler)" => EmptyHttpResult.Instance,
-            "plain DTO" => new { id = 1 },
-            _ => null
+            KnownStatusResult.EmptyInUnion => (Results<EmptyHttpResult, NotFound>)EmptyHttpResult.Instance,
+            KnownStatusResult.JsonWithNullStatus => TypedResults.Json(new { id = 1 }),
+            KnownStatusResult.Empty => EmptyHttpResult.Instance,
+            KnownStatusResult.NoContent => TypedResults.NoContent(),
+            KnownStatusResult.OkWithoutValue => TypedResults.Ok(),
+            KnownStatusResult.PlainDto => new { id = 1 },
+            KnownStatusResult.Null => null,
+            _ => throw new ArgumentOutOfRangeException(nameof(handlerResult), handlerResult, null)
         };
 
         // Act
@@ -58,7 +64,7 @@ public class IdempotencyEndpointFilterCacheableResultTests
             _ => ValueTask.FromResult(result));
 
         // Assert
-        store.MarkedStatusCodes.ShouldBe([expectedStatusCode]);
+        store.Marked.ShouldBe([(expectedStatusCode, expectedBody)]);
     }
 
     [Fact]
@@ -109,7 +115,7 @@ public class IdempotencyEndpointFilterCacheableResultTests
 
         // Assert
         returned.ShouldBeSameAs(result);
-        store.MarkedStatusCodes.ShouldBeEmpty();
+        store.Marked.ShouldBeEmpty();
     }
 
     private static EndpointFilterInvocationContext CreateContext()
@@ -122,6 +128,19 @@ public class IdempotencyEndpointFilterCacheableResultTests
     #endregion
 
     #region Nested Types
+
+    public enum KnownStatusResult
+    {
+        Created,
+        CreatedInNestedUnion,
+        EmptyInUnion,
+        JsonWithNullStatus,
+        Empty,
+        NoContent,
+        OkWithoutValue,
+        PlainDto,
+        Null
+    }
 
     public sealed record OrderDto(int Id);
 
@@ -137,14 +156,14 @@ public class IdempotencyEndpointFilterCacheableResultTests
 
     private sealed class MarkRecordingStore : IIdempotencyKeyStore
     {
-        public List<int> MarkedStatusCodes { get; } = [];
+        public List<(int StatusCode, string? Body)> Marked { get; } = [];
 
         public ValueTask<(bool processed, CachedResponse? response)> IsKeyProcessedAsync(IdempotentKeyInfo keyInfo) =>
             ValueTask.FromResult<(bool, CachedResponse?)>((false, null));
 
         public ValueTask MarkKeyAsProcessedAsync(IdempotentKeyInfo keyInfo, CachedResponse cachedResponse)
         {
-            MarkedStatusCodes.Add(cachedResponse.StatusCode);
+            Marked.Add((cachedResponse.StatusCode, cachedResponse.Body));
             return ValueTask.CompletedTask;
         }
     }

@@ -54,6 +54,10 @@ internal sealed class IdempotencyEndpointFilter(
     /// </summary>
     /// <param name="context">The endpoint filter invocation context containing HTTP context.</param>
     /// <param name="resultValue">The response value to serialize and cache.</param>
+    /// <param name="hasBody">
+    ///     <c>false</c> for a result that carries no value (for example <c>NoContent</c> or <c>Ok()</c>): the response
+    ///     is stored with a <c>null</c> body and replayed status-only.
+    /// </param>
     /// <param name="statusCode">The HTTP status code of the response.</param>
     /// <param name="keyInfo">The composite idempotency key.</param>
     /// <param name="requestId">The request identifier for logging.</param>
@@ -61,6 +65,7 @@ internal sealed class IdempotencyEndpointFilter(
     private async ValueTask CacheResponseAsync(
         EndpointFilterInvocationContext context,
         object? resultValue,
+        bool hasBody,
         int? statusCode,
         IdempotentKeyInfo keyInfo,
         string requestId)
@@ -68,9 +73,9 @@ internal sealed class IdempotencyEndpointFilter(
         try
         {
             var now = DateTimeOffset.UtcNow;
-            var serializedResult = JsonSerializer.Serialize(
-                resultValue,
-                _options.JsonSerializerOptions);
+            var serializedResult = hasBody
+                ? JsonSerializer.Serialize(resultValue, _options.JsonSerializerOptions)
+                : null;
 
             var cachedResponse = new CachedResponse
             {
@@ -87,7 +92,7 @@ internal sealed class IdempotencyEndpointFilter(
                 requestId,
                 keyInfo.SafeKey,
                 statusCode,
-                serializedResult.Length);
+                serializedResult?.Length ?? 0);
         }
         catch (JsonException ex)
         {
@@ -141,6 +146,8 @@ internal sealed class IdempotencyEndpointFilter(
             return;
         }
 
+        // An IResult with no value (NoContent, Ok(), EmptyHttpResult) has no body to replay.
+        var hasBody = result is not IResult or IValueHttpResult;
         var resultValue = result is IValueHttpResult v ? v.Value ?? result : result;
         var statusCode = result is IStatusCodeHttpResult r ? r.StatusCode : context.HttpContext.Response.StatusCode;
 
@@ -155,7 +162,7 @@ internal sealed class IdempotencyEndpointFilter(
             return;
         }
 
-        await CacheResponseAsync(context, resultValue, statusCode, keyInfo, requestId)
+        await CacheResponseAsync(context, resultValue, hasBody, statusCode, keyInfo, requestId)
             .ConfigureAwait(false);
     }
 
@@ -182,7 +189,8 @@ internal sealed class IdempotencyEndpointFilter(
     }
 
     /// <summary>
-    ///     Handles a duplicate request by either returning a 409 Conflict or the cached response.
+    ///     Handles a duplicate request by either returning a 409 Conflict or the cached response; a cached response
+    ///     stored without a body is replayed with its status code only.
     /// </summary>
     /// <param name="existingResult">The result from the cache containing the duplicate flag and cached response.</param>
     /// <param name="keyInfo">The idempotency key for logging.</param>
@@ -227,8 +235,12 @@ internal sealed class IdempotencyEndpointFilter(
             keyInfo.SafeKey,
             existingResult.response.StatusCode);
 
+        // A value-less response was stored without a body: replay the status alone, with no body or content type.
+        if (existingResult.response.Body is not { } body)
+            return TypedResults.StatusCode(existingResult.response.StatusCode);
+
         return TypedResults.Text(
-            existingResult.response.Body ?? string.Empty,
+            body,
             existingResult.response.ContentType,
             Encoding.UTF8,
             existingResult.response.StatusCode);
