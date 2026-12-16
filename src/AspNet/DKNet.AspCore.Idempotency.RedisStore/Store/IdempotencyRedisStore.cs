@@ -62,6 +62,8 @@ internal sealed class IdempotencyRedisStore : IIdempotencyKeyStore
     ///     <see cref="When.NotExists" />) instead of a <c>GET</c> followed by a conditional <c>SET</c>: Redis
     ///     sets the key only when it is absent and, in the very same round trip, returns whatever value was already
     ///     there when it is not — atomically, with no window between the two previously separate commands.
+    ///     A value still present is answered as present even if its payload <c>ExpiresAt</c> has passed: the Redis
+    ///     key TTL is the sole expiry authority, so this method never deletes a key.
     /// </remarks>
     public async ValueTask<(bool processed, CachedResponse? response)> IsKeyProcessedAsync(IdempotentKeyInfo keyInfo)
     {
@@ -95,16 +97,6 @@ internal sealed class IdempotencyRedisStore : IIdempotencyKeyStore
         }
 
         var existing = JsonSerializer.Deserialize<CachedResponse>(previousJson, _options.JsonSerializerOptions);
-
-        if (existing?.IsExpired == true)
-        {
-            // Redis has not evicted the key by TTL yet, but the payload itself considers itself stale
-            // (e.g. clock skew). Clear it and retry once so the retry's own SET NX GET reserves fresh -
-            // recursing back through the same atomic path rather than reserving here without re-checking.
-            _logger.LogDebug("Cached response has expired for key: {Key}", cacheKey);
-            await _database.KeyDeleteAsync(cacheKey).ConfigureAwait(false);
-            return await IsKeyProcessedAsync(keyInfo).ConfigureAwait(false);
-        }
 
         if (existing?.StatusCode == ReservationStatusCode)
         {

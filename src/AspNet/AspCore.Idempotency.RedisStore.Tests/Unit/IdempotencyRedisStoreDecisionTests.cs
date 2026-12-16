@@ -20,7 +20,8 @@ namespace AspCore.Idempotency.RedisStore.Tests.Unit;
 ///     Proves <see cref="IdempotencyRedisStore" />'s reservation/collision decision logic deterministically by
 ///     stubbing <see cref="IConnectionMultiplexer" />/<see cref="IDatabase" /> - no live Redis involved. Covers the
 ///     branch table for the single-round-trip <c>SET NX GET</c> reservation (<c>StringSetAndGetAsync</c>):
-///     reservation acquired, in-flight collision, completed collision, and the expired-entry delete-then-retry path.
+///     reservation acquired, in-flight collision, completed collision, and a logically expired entry Redis still
+///     holds - answered as present, never deleted (DRK-2638).
 /// </summary>
 /// <remarks>
 ///     Setup/Verify calls below target the exact overload <see cref="IdempotencyRedisStore" /> calls -
@@ -134,26 +135,52 @@ public sealed class IdempotencyRedisStoreDecisionTests
     }
 
     [Fact]
-    public async Task IsKeyProcessedAsync_CollidesWithExpiredEntry_DeletesEntryAndRetriesReservation()
+    public async Task IsKeyProcessedAsync_CollidesWithExpiredCompletedEntry_ReturnsExistingWithoutDeleting()
     {
-        // Arrange - the pre-existing value is logically expired (IsExpired) though still physically present in
-        // Redis (TTL hasn't fired yet). The store must delete it, then retry the atomic SET NX GET, which this
-        // time reserves cleanly.
+        // Arrange - the pre-existing completed value is logically expired (IsExpired) though still physically
+        // present in Redis (TTL hasn't fired yet). Redis TTL is the sole expiry authority: the store must replay
+        // it as present, never delete it (a blind delete could remove another caller's fresh reservation).
         var expired = CreateResponse(200, DateTimeOffset.UtcNow.AddHours(-1));
+        // A second SET NX GET (never expected) would report the key as free, i.e. what a wrongful
+        // delete-and-retry would see - so a regression fails on the assertions below, not on an unarranged call.
         SetupReservationAttempt((RedisValue)Serialize(expired), RedisValue.Null);
-        _database.Setup(d => d.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>())).ReturnsAsync(true);
 
         // Act
         var result = await CreateStore().IsKeyProcessedAsync(MakeKey());
 
         // Assert
-        result.processed.ShouldBeFalse();
-        result.response.ShouldBeNull();
-        _database.Verify(d => d.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Once);
+        result.processed.ShouldBeTrue();
+        result.response.ShouldNotBeNull();
+        result.response!.StatusCode.ShouldBe(200);
+        result.response.Body.ShouldBe("{\"id\":1}");
+        _database.Verify(d => d.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
         _database.Verify(d => d.StringSetAndGetAsync(
                 It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), It.IsAny<TimeSpan?>(), It.IsAny<bool>(),
                 When.NotExists, It.IsAny<CommandFlags>()),
-            Times.Exactly(2));
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task IsKeyProcessedAsync_CollidesWithExpiredReservation_ReturnsInFlightWithoutDeleting()
+    {
+        // Arrange - another caller's reservation (HTTP 102 sentinel) whose payload ExpiresAt has passed while
+        // Redis still holds the key: it stays in flight until Redis evicts it by TTL.
+        var expiredReservation = CreateResponse(102, DateTimeOffset.UtcNow.AddSeconds(-30));
+        // A second SET NX GET (never expected) would report the key as free, i.e. what a wrongful
+        // delete-and-retry would see - so a regression fails on the assertions below, not on an unarranged call.
+        SetupReservationAttempt((RedisValue)Serialize(expiredReservation), RedisValue.Null);
+
+        // Act
+        var result = await CreateStore().IsKeyProcessedAsync(MakeKey());
+
+        // Assert
+        result.processed.ShouldBeTrue();
+        result.response.ShouldBeNull();
+        _database.Verify(d => d.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+        _database.Verify(d => d.StringSetAndGetAsync(
+                It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), It.IsAny<TimeSpan?>(), It.IsAny<bool>(),
+                When.NotExists, It.IsAny<CommandFlags>()),
+            Times.Once);
     }
 
     [Fact]
