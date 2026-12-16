@@ -31,4 +31,18 @@ public interface IIdempotencyKeyStore
     /// <param name="cachedResponse">The complete cached response to store, including status code and body.</param>
     /// <returns>A task representing the asynchronous operation.</returns>
     ValueTask MarkKeyAsProcessedAsync(IdempotentKeyInfo keyInfo, CachedResponse cachedResponse);
+
+    /// <summary>
+    ///     Releases the in-flight reservation that <see cref="IsKeyProcessedAsync" /> recorded for the key, so a
+    ///     retry with the same key is processed again instead of being rejected as a duplicate.
+    ///     The key is removed only while it still holds the in-flight reservation; a completed response is never
+    ///     removed, and an absent key is a no-op.
+    /// </summary>
+    /// <param name="keyInfo">The idempotency key whose reservation should be released.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    /// <remarks>
+    ///     The default implementation does nothing, so existing third-party stores keep compiling and keep
+    ///     today's behaviour: the reservation stays until it expires.
+    /// </remarks>
+    ValueTask ReleaseKeyAsync(IdempotentKeyInfo keyInfo) => ValueTask.CompletedTask;
 }
