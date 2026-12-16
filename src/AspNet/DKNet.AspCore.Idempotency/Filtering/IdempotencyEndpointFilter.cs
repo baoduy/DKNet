@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using DKNet.AspCore.Idempotency.Store;
 using DKNet.Fw.Extensions;
@@ -50,22 +49,16 @@ internal sealed class IdempotencyEndpointFilter(
     #region Methods
 
     /// <summary>
-    ///     Serializes and caches the response for future duplicate requests.
+    ///     Captures the response body and content type (see <see cref="CachedBodyResolver" />) and caches them for
+    ///     future duplicate requests.
     /// </summary>
-    /// <param name="context">The endpoint filter invocation context containing HTTP context.</param>
-    /// <param name="resultValue">The response value to serialize and cache.</param>
-    /// <param name="hasBody">
-    ///     <c>false</c> for a result that carries no value (for example <c>NoContent</c> or <c>Ok()</c>): the response
-    ///     is stored with a <c>null</c> body and replayed status-only.
-    /// </param>
+    /// <param name="result">The unwrapped handler result whose response is cached.</param>
     /// <param name="statusCode">The HTTP status code of the response.</param>
     /// <param name="keyInfo">The composite idempotency key.</param>
     /// <param name="requestId">The request identifier for logging.</param>
     /// <returns>A completed task.</returns>
     private async ValueTask CacheResponseAsync(
-        EndpointFilterInvocationContext context,
-        object? resultValue,
-        bool hasBody,
+        object? result,
         int? statusCode,
         IdempotentKeyInfo keyInfo,
         string requestId)
@@ -73,15 +66,13 @@ internal sealed class IdempotencyEndpointFilter(
         try
         {
             var now = DateTimeOffset.UtcNow;
-            var serializedResult = hasBody
-                ? JsonSerializer.Serialize(resultValue, _options.JsonSerializerOptions)
-                : null;
+            var (body, contentType) = CachedBodyResolver.Resolve(result, _options.JsonSerializerOptions);
 
             var cachedResponse = new CachedResponse
             {
                 StatusCode = statusCode ?? 200,
-                Body = serializedResult,
-                ContentType = context.HttpContext.Response.ContentType ?? "application/json",
+                Body = body,
+                ContentType = contentType,
                 CreatedAt = now,
                 ExpiresAt = now.Add(_options.Expiration)
             };
@@ -92,7 +83,7 @@ internal sealed class IdempotencyEndpointFilter(
                 requestId,
                 keyInfo.SafeKey,
                 statusCode,
-                serializedResult?.Length ?? 0);
+                body?.Length ?? 0);
         }
         catch (JsonException ex)
         {
@@ -102,7 +93,7 @@ internal sealed class IdempotencyEndpointFilter(
                 "Marking as processed without caching result.",
                 requestId,
                 keyInfo.SafeKey,
-                resultValue?.GetType().Name ?? "unknown");
+                result?.GetType().Name ?? "unknown");
         }
         catch (Exception ex)
         {
@@ -143,33 +134,36 @@ internal sealed class IdempotencyEndpointFilter(
                 requestId,
                 result.GetType().Name,
                 keyInfo.SafeKey);
+
+            // Its status is known once it has executed: a failure releases the reservation before the response
+            // is sent, so a retry runs again; below 400 the reservation is kept, as for any other result.
+            var response = context.HttpContext.Response;
+            response.OnStarting(() => response.StatusCode >= StatusCodes.Status400BadRequest
+                ? TryReleaseAsync(keyInfo, requestId).AsTask()
+                : Task.CompletedTask);
             return;
         }
 
-        // An IResult with no value (NoContent, Ok(), Ok<T>(null), EmptyHttpResult) has no body to replay.
-        // A Text/Content result (IContentTypeHttpResult without a value) is cached as it was before.
-        var hasBody = result switch
-        {
-            IValueHttpResult valueResult => valueResult.Value is not null,
-            IContentTypeHttpResult => true,
-            IResult => false,
-            _ => true
-        };
-        var resultValue = result is IValueHttpResult v ? v.Value : result;
         var statusCode = result is IStatusCodeHttpResult r ? r.StatusCode : context.HttpContext.Response.StatusCode;
 
         // Check if status code should be cached
-        if (!ShouldCacheStatusCode(statusCode ?? StatusCodes.Status200OK))
+        var effectiveStatusCode = statusCode ?? StatusCodes.Status200OK;
+        if (!ShouldCacheStatusCode(effectiveStatusCode))
         {
             logger.LogDebug(
                 "RequestId={RequestId}: Not caching response. StatusCode={StatusCode} is not configured for caching. Key={Key}",
                 requestId,
                 statusCode,
                 keyInfo.SafeKey);
+
+            // A failed request releases its reservation so a retry runs again. A status below 400 keeps it:
+            // the command may have committed, and a re-run is worse than a 409.
+            if (effectiveStatusCode >= StatusCodes.Status400BadRequest)
+                await TryReleaseAsync(keyInfo, requestId).ConfigureAwait(false);
             return;
         }
 
-        await CacheResponseAsync(context, resultValue, hasBody, statusCode, keyInfo, requestId)
+        await CacheResponseAsync(result, statusCode, keyInfo, requestId)
             .ConfigureAwait(false);
     }
 
@@ -196,7 +190,8 @@ internal sealed class IdempotencyEndpointFilter(
     }
 
     /// <summary>
-    ///     Handles a duplicate request by either returning a 409 Conflict or the cached response; a cached response
+    ///     Handles a duplicate request by returning a 409 Conflict or the cached response. A duplicate whose
+    ///     original is still in flight always gets a 409 saying it is still being processed. A cached response
     ///     stored without a body is replayed with its status code only.
     /// </summary>
     /// <param name="existingResult">The result from the cache containing the duplicate flag and cached response.</param>
@@ -217,21 +212,21 @@ internal sealed class IdempotencyEndpointFilter(
             keyInfo.SafeKey,
             _options.ConflictHandling);
 
+        if (existingResult.response is null)
+        {
+            logger.LogWarning(
+                "RequestId={RequestId}: Returning 409 Conflict, the original request is still in flight. Key={Key}",
+                requestId,
+                keyInfo.SafeKey);
+            return TypedResults.Problem(
+                $"The request with the same idempotent key `{keyInfo.SafeKey}` is still being processed.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
         if (_options.ConflictHandling == IdempotentConflictHandling.ConflictResponse)
         {
             logger.LogWarning(
                 "RequestId={RequestId}: Returning 409 Conflict for duplicate request. Key={Key}",
-                requestId,
-                keyInfo.SafeKey);
-            return TypedResults.Problem(
-                $"The request with the same idempotent key `{keyInfo.SafeKey}` has already been processed.",
-                statusCode: StatusCodes.Status409Conflict);
-        }
-
-        if (existingResult.response is null)
-        {
-            logger.LogWarning(
-                "RequestId={RequestId}: Cached response metadata missing for idempotency key: {Key}",
                 requestId,
                 keyInfo.SafeKey);
             return TypedResults.Problem(
@@ -252,8 +247,7 @@ internal sealed class IdempotencyEndpointFilter(
         return TypedResults.Text(
             body,
             existingResult.response.ContentType,
-            Encoding.UTF8,
-            existingResult.response.StatusCode);
+            statusCode: existingResult.response.StatusCode);
     }
 
     /// <summary>
@@ -297,8 +291,17 @@ internal sealed class IdempotencyEndpointFilter(
             requestId,
             idempotencyKeyInfo.SafeKey);
 
-        // Process the request
-        var result = await next(context).ConfigureAwait(false);
+        // Process the request; a handler that throws releases its reservation so a retry runs again.
+        object? result;
+        try
+        {
+            result = await next(context).ConfigureAwait(false);
+        }
+        catch
+        {
+            await TryReleaseAsync(idempotencyKeyInfo, requestId).ConfigureAwait(false);
+            throw;
+        }
 
         // Cache the response if appropriate
         await CacheResponseIfApplicableAsync(context, result, idempotencyKeyInfo, requestId)
@@ -319,6 +322,29 @@ internal sealed class IdempotencyEndpointFilter(
             return true;
 
         return _options.AdditionalCacheableStatusCodes.Contains(statusCode);
+    }
+
+    /// <summary>
+    ///     Releases the key's in-flight reservation. A release failure is logged and swallowed, so it never
+    ///     replaces the handler's own exception or result; the reservation then expires on its own.
+    /// </summary>
+    /// <param name="keyInfo">The idempotency key whose reservation is released.</param>
+    /// <param name="requestId">The request identifier for logging.</param>
+    /// <returns>A completed task.</returns>
+    private async ValueTask TryReleaseAsync(IdempotentKeyInfo keyInfo, string requestId)
+    {
+        try
+        {
+            await store.ReleaseKeyAsync(keyInfo).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "RequestId={RequestId}: Failed to release the in-flight reservation. Key={Key}",
+                requestId,
+                keyInfo.SafeKey);
+        }
     }
 
     /// <summary>

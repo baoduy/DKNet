@@ -62,6 +62,8 @@ internal sealed class IdempotencyRedisStore : IIdempotencyKeyStore
     ///     <see cref="When.NotExists" />) instead of a <c>GET</c> followed by a conditional <c>SET</c>: Redis
     ///     sets the key only when it is absent and, in the very same round trip, returns whatever value was already
     ///     there when it is not — atomically, with no window between the two previously separate commands.
+    ///     A value still present is answered as present even if its payload <c>ExpiresAt</c> has passed: the Redis
+    ///     key TTL is the sole expiry authority, so this method never deletes a key.
     /// </remarks>
     public async ValueTask<(bool processed, CachedResponse? response)> IsKeyProcessedAsync(IdempotentKeyInfo keyInfo)
     {
@@ -95,16 +97,6 @@ internal sealed class IdempotencyRedisStore : IIdempotencyKeyStore
         }
 
         var existing = JsonSerializer.Deserialize<CachedResponse>(previousJson, _options.JsonSerializerOptions);
-
-        if (existing?.IsExpired == true)
-        {
-            // Redis has not evicted the key by TTL yet, but the payload itself considers itself stale
-            // (e.g. clock skew). Clear it and retry once so the retry's own SET NX GET reserves fresh -
-            // recursing back through the same atomic path rather than reserving here without re-checking.
-            _logger.LogDebug("Cached response has expired for key: {Key}", cacheKey);
-            await _database.KeyDeleteAsync(cacheKey).ConfigureAwait(false);
-            return await IsKeyProcessedAsync(keyInfo).ConfigureAwait(false);
-        }
 
         if (existing?.StatusCode == ReservationStatusCode)
         {
@@ -142,6 +134,34 @@ internal sealed class IdempotencyRedisStore : IIdempotencyKeyStore
             "Successfully stored idempotency key with status code {StatusCode}: {Key}",
             cachedResponse.StatusCode,
             cacheKey);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    ///     Reads the current value, then deletes it in a <c>MULTI/EXEC</c> transaction guarded by
+    ///     <see cref="Condition.StringEqual" /> on that exact value: the delete only lands while the key still
+    ///     holds the in-flight reservation just read, so a concurrent completion is never removed.
+    ///     ponytail: a handler that outlives <see cref="IdempotencyOptions.InFlightReservationTimeout" /> may
+    ///     release a successor's reclaimed reservation (same exposure as today's expiry reclaim). Add a
+    ///     per-reservation token to the sentinel if that window matters.
+    /// </remarks>
+    public async ValueTask ReleaseKeyAsync(IdempotentKeyInfo keyInfo)
+    {
+        var cacheKey = SanitizeKey(keyInfo.CompositeKey);
+
+        var current = await _database.StringGetAsync(cacheKey).ConfigureAwait(false);
+        if (current.IsNullOrEmpty) return;
+
+        var existing = JsonSerializer.Deserialize<CachedResponse>((string)current!, _options.JsonSerializerOptions);
+        if (existing?.StatusCode != ReservationStatusCode) return;
+
+        var transaction = _database.CreateTransaction();
+        transaction.AddCondition(Condition.StringEqual(cacheKey, current));
+        // Queued, not awaited: a transaction command completes only once ExecuteAsync runs.
+        _ = transaction.KeyDeleteAsync(cacheKey);
+        var released = await transaction.ExecuteAsync().ConfigureAwait(false);
+
+        _logger.LogDebug("Release of in-flight reservation applied={Released}: {Key}", released, cacheKey);
     }
 
     /// <summary>

@@ -30,8 +30,7 @@ public class IdempotencyEndpointFilterCacheableResultTests
     [InlineData(KnownStatusResult.NoContent, 204, null)]
     [InlineData(KnownStatusResult.OkWithoutValue, 200, null)]
     [InlineData(KnownStatusResult.OkWithNullValue, 200, null)]
-    // Text/Content results keep their pre-DRK-2637 cached body (the serialized result); left open for a follow-up.
-    [InlineData(KnownStatusResult.Text, 200, "{\"responseContent\":\"hello\",\"contentType\":null,\"statusCode\":null}")]
+    [InlineData(KnownStatusResult.Text, 200, "hello")]
     [InlineData(KnownStatusResult.PlainDto, 200, "{\"id\":1}")]
     [InlineData(KnownStatusResult.Null, 200, "null")]
     public async Task InvokeAsync_WhenResultStatusIsKnownBeforeExecution_MarksKeyAsProcessedWithThatStatusAndBody(

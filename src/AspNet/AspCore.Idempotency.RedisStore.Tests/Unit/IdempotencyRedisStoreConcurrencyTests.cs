@@ -4,8 +4,12 @@
 // </copyright>
 
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using DKNet.AspCore.Idempotency;
 using DKNet.AspCore.Idempotency.Filtering;
+using DKNet.AspCore.Idempotency.Store;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -25,10 +29,12 @@ public sealed class IdempotencyRedisStoreConcurrencyTests
 {
     #region Methods
 
-    private static IdempotencyRedisStore CreateStore()
+    private static IdempotencyRedisStore CreateStore(
+        ConcurrentDictionary<string, string>? backingStore = null,
+        Mock<IDatabase>? database = null)
     {
-        var backingStore = new ConcurrentDictionary<string, string>();
-        var database = new Mock<IDatabase>();
+        backingStore ??= new ConcurrentDictionary<string, string>();
+        database ??= new Mock<IDatabase>();
 
         // Mirrors "SET key value NX GET": TryAdd is the atomic single-winner op; a caller that loses reads
         // back whatever the winner stored, in one round trip - exactly what StringSetAndGetAsync gives.
@@ -74,6 +80,51 @@ public sealed class IdempotencyRedisStoreConcurrencyTests
         // observes the in-flight collision path.
         results.Count(r => !r.processed).ShouldBe(1);
         results.Count(r => r.processed).ShouldBe(9);
+    }
+
+    [Fact]
+    public async Task IsKeyProcessedAsync_ConcurrentRequestsAgainstExpiredEntry_NeverDeletesAndAtMostOneWins()
+    {
+        // Arrange - Redis still holds a completed response whose payload ExpiresAt has passed (TTL not fired
+        // yet, e.g. clock skew). No caller may delete it: a blind delete could remove a concurrent caller's fresh
+        // reservation and let two callers both win.
+        var options = new IdempotencyOptions();
+        var keyInfo = new IdempotentKeyInfo
+        {
+            Endpoint = "/api/items",
+            Method = "POST",
+            IdempotentKey = Guid.NewGuid().ToString()
+        };
+        var cacheKey = options.CachePrefix +
+                       Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(keyInfo.CompositeKey)));
+        var expiredJson = JsonSerializer.Serialize(
+            new CachedResponse
+            {
+                StatusCode = 200,
+                Body = "{\"id\":1}",
+                ContentType = "application/json",
+                CreatedAt = DateTimeOffset.UtcNow.AddHours(-2),
+                ExpiresAt = DateTimeOffset.UtcNow.AddHours(-1)
+            },
+            options.JsonSerializerOptions);
+        var backingStore = new ConcurrentDictionary<string, string>();
+        backingStore[cacheKey] = expiredJson;
+        var database = new Mock<IDatabase>();
+        var store = CreateStore(backingStore, database);
+
+        // Act - fire 10 genuinely concurrent reservation attempts against the stale-but-present entry.
+        var tasks = Enumerable.Range(0, 10)
+            .Select(_ => store.IsKeyProcessedAsync(keyInfo).AsTask())
+            .ToArray();
+        var results = await Task.WhenAll(tasks);
+
+        // Assert - never deleted, the stale entry is still the only stored value (a single key proves the seed hit
+        // the store's real cache key), and at most one caller wins
+        // (with this non-evicting fake: none).
+        database.Verify(d => d.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()), Times.Never);
+        backingStore.Count.ShouldBe(1);
+        backingStore[cacheKey].ShouldBe(expiredJson);
+        results.Count(r => !r.processed).ShouldBeLessThanOrEqualTo(1);
     }
 
     #endregion
