@@ -39,6 +39,22 @@ public class EfCoreAuditHookPublishingTests
     #region Tests
 
     [Fact]
+    public async Task SaveWithNoAuditedEntity_DoesNotCallPublisher()
+    {
+        var capturing = new CapturingPublisher();
+        await using var provider = BuildProvider(s => RegisterKeyedPublisher(s, capturing), NewDbPath());
+        await using var scope = provider.CreateAsyncScope();
+        var ctx = scope.ServiceProvider.GetRequiredService<TestAuditDbContext>();
+        await ctx.Database.EnsureCreatedAsync();
+
+        ctx.Add(new PlainEntity { Name = "Plain" });
+        await ctx.SaveChangesAsync();
+
+        (await ctx.PlainEntities.AsNoTracking().CountAsync()).ShouldBe(1);
+        capturing.CallCount.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task PublishAsync_IsAwaitedInline_BeforeSaveChangesReturns()
     {
         var gated = new GatedPublisher();

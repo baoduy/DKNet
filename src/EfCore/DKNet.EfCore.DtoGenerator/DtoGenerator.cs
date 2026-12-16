@@ -25,8 +25,7 @@ public sealed class DtoGenerator : IIncrementalGenerator
 {
     #region Constants
 
-    private const string AttributeShortName = "GenerateDto";
-    private const string AttributeFullName = "GenerateDtoAttribute";
+    private const string AttributeMetadataName = "DKNet.EfCore.DtoGenerator.GenerateDtoAttribute";
     private const string ExcludeParameterName = "Exclude";
     private const string IncludeParameterName = "Include";
     private const string IgnoreComplexTypeParameterName = "IgnoreComplexType";
@@ -72,15 +71,16 @@ public sealed class DtoGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Creates a syntax provider that finds all type declarations with the [GenerateDto] attribute.
+    /// Creates a provider of the type declarations whose attribute binds to <c>DKNet.EfCore.DtoGenerator.GenerateDtoAttribute</c>.
     /// </summary>
     /// <param name="context">The generator initialization context.</param>
     /// <returns>An incremental values provider of Target records.</returns>
     private static IncrementalValuesProvider<Target> CreateSyntaxProvider(IncrementalGeneratorInitializationContext context)
     {
-        return context.SyntaxProvider.CreateSyntaxProvider(
-                static (node, _) => IsTypeDeclarationWithAttributes(node),
-                static (ctx, _) => ExtractGenerationTarget(ctx))
+        return context.SyntaxProvider.ForAttributeWithMetadataName(
+                AttributeMetadataName,
+                static (node, _) => node is TypeDeclarationSyntax,
+                static (ctx, _) => BuildTarget(ctx))
             .Where(static t => t is not null)!;
     }
 
@@ -184,145 +184,45 @@ public sealed class DtoGenerator : IIncrementalGenerator
     #region Attribute Detection & Parsing
 
     /// <summary>
-    /// Determines if a syntax node is a type declaration with attributes.
+    /// Builds a generation target from a type the compiler bound <c>[GenerateDto]</c> to.
     /// </summary>
-    /// <param name="node">The syntax node.</param>
-    /// <returns>True if the node is a type declaration with attributes.</returns>
-    private static bool IsTypeDeclarationWithAttributes(SyntaxNode node)
+    /// <param name="ctx">The context of one matched type declaration; the predicate admits only type declarations.</param>
+    /// <returns>A Target, or null when the attribute has no entity type or the entity cannot be resolved.</returns>
+    private static Target? BuildTarget(GeneratorAttributeSyntaxContext ctx)
     {
-        return node is TypeDeclarationSyntax { AttributeLists.Count: > 0 };
-    }
-
-    /// <summary>
-    /// Extracts a generation target from a type declaration's attributes, if present.
-    /// </summary>
-    /// <param name="ctx">The generator syntax context.</param>
-    /// <returns>A Target if found, otherwise null.</returns>
-    private static Target? ExtractGenerationTarget(GeneratorSyntaxContext ctx)
-    {
-        if (ctx.Node is not TypeDeclarationSyntax typeDeclaration) 
+        var attribute = ctx.Attributes[0];
+        if (attribute.ConstructorArguments.Length < 1)
             return null;
 
-        foreach (var attributeList in typeDeclaration.AttributeLists)
-        {
-            foreach (var attribute in attributeList.Attributes)
-            {
-                var target = TryExtractTargetFromAttribute(ctx, typeDeclaration, attribute);
-                if (target is not null)
-                    return target;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Attempts to extract a Target from a [GenerateDto] attribute.
-    /// </summary>
-    /// <param name="ctx">The generator syntax context.</param>
-    /// <param name="typeDeclaration">The type declaration syntax.</param>
-    /// <param name="attribute">The attribute syntax.</param>
-    /// <returns>A Target if extraction is successful, otherwise null.</returns>
-    private static Target? TryExtractTargetFromAttribute(
-        GeneratorSyntaxContext ctx,
-        TypeDeclarationSyntax typeDeclaration,
-        AttributeSyntax attribute)
-    {
-        if (!IsGenerateDtoAttribute(attribute))
-            return null;
-
-        if (attribute.ArgumentList?.Arguments.Count < 1)
-            return null;
-
-        var entitySymbol = ExtractEntityTypeFromAttribute(ctx, attribute);
+        var entitySymbol = ResolveEntitySymbol(ctx.SemanticModel.Compilation, attribute.ConstructorArguments[0].Value);
         if (entitySymbol is null)
             return null;
 
-        var dtoSymbol = ctx.SemanticModel.GetDeclaredSymbol(typeDeclaration) as INamedTypeSymbol;
-        if (dtoSymbol is null)
-            return null;
-
-        var excludedProperties = ExtractExcludedPropertiesFromAttribute(ctx, attribute);
-        var includedProperties = ExtractIncludedPropertiesFromAttribute(ctx, attribute);
-        var ignoreComplexType = ExtractIgnoreComplexTypeFromAttribute(ctx, attribute);
         return new Target
         {
-            DtoSymbol = dtoSymbol,
+            DtoSymbol = (INamedTypeSymbol)ctx.TargetSymbol,
             EntitySymbol = entitySymbol,
-            ExcludedProperties = excludedProperties,
-            IncludedProperties = includedProperties,
-            IgnoreComplexType = ignoreComplexType
+            ExcludedProperties = ToStringSet(GetNamedArgument(attribute, ExcludeParameterName)),
+            IncludedProperties = ToStringSet(GetNamedArgument(attribute, IncludeParameterName)),
+            IgnoreComplexType = GetNamedArgument(attribute, IgnoreComplexTypeParameterName)?.Value as bool?
         };
     }
 
     /// <summary>
-    /// Checks if the attribute is a [GenerateDto] attribute.
+    /// Resolves the entity type passed to <c>typeof(...)</c>. An unresolved type falls back to the only
+    /// class or struct with that simple name in the compilation.
     /// </summary>
-    /// <param name="attribute">The attribute syntax.</param>
-    /// <returns>True if the attribute is [GenerateDto].</returns>
-    private static bool IsGenerateDtoAttribute(AttributeSyntax attribute)
+    /// <param name="compilation">The Roslyn compilation.</param>
+    /// <param name="typeOfValue">The value of the attribute's first constructor argument.</param>
+    /// <returns>The entity type symbol, or null if not found or ambiguous.</returns>
+    private static INamedTypeSymbol? ResolveEntitySymbol(Compilation compilation, object? typeOfValue)
     {
-        var shortName = ExtractAttributeShortName(attribute);
-        return shortName is AttributeShortName or AttributeFullName;
-    }
-
-    /// <summary>
-    /// Extracts the short name of an attribute (e.g., GenerateDto).
-    /// </summary>
-    /// <param name="attribute">The attribute syntax.</param>
-    /// <returns>The short name, or null if not found.</returns>
-    private static string? ExtractAttributeShortName(AttributeSyntax attribute)
-    {
-        return attribute.Name switch
+        return typeOfValue switch
         {
-            IdentifierNameSyntax ins => ins.Identifier.Text,
-            QualifiedNameSyntax qns => qns.Right.Identifier.Text,
+            IErrorTypeSymbol unresolved => ResolveEntityByName(compilation, unresolved.Name),
+            INamedTypeSymbol resolved => resolved,
             _ => null
         };
-    }
-
-    /// <summary>
-    /// Extracts the entity type symbol from the [GenerateDto] attribute.
-    /// </summary>
-    /// <param name="ctx">The generator syntax context.</param>
-    /// <param name="attribute">The attribute syntax.</param>
-    /// <returns>The entity type symbol, or null if not found.</returns>
-    /// <example>
-    /// // [GenerateDto(typeof(User))]
-    /// </example>
-    private static INamedTypeSymbol? ExtractEntityTypeFromAttribute(GeneratorSyntaxContext ctx, AttributeSyntax attribute)
-    {
-        var firstArg = attribute.ArgumentList!.Arguments[0].Expression;
-        
-        return firstArg switch
-        {
-            TypeOfExpressionSyntax typeOfExpression => ExtractEntityFromTypeOfExpression(ctx, typeOfExpression),
-            LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.StringLiteralExpression)
-                => ResolveEntityByName(ctx.SemanticModel.Compilation, literal.Token.ValueText),
-            _ => null
-        };
-    }
-
-    /// <summary>
-    /// Extracts the entity symbol from a typeof expression.
-    /// </summary>
-    /// <param name="ctx">The generator syntax context.</param>
-    /// <param name="typeOfExpression">The typeof expression syntax.</param>
-    /// <returns>The entity type symbol, or null if not found.</returns>
-    private static INamedTypeSymbol? ExtractEntityFromTypeOfExpression(GeneratorSyntaxContext ctx, TypeOfExpressionSyntax typeOfExpression)
-    {
-        var entitySymbol = ctx.SemanticModel.GetTypeInfo(typeOfExpression.Type).Type as INamedTypeSymbol;
-        
-        // If resolution failed, try by name as fallback
-        if (entitySymbol is null || entitySymbol is IErrorTypeSymbol)
-        {
-            if (typeOfExpression.Type is IdentifierNameSyntax identifierName)
-            {
-                return ResolveEntityByName(ctx.SemanticModel.Compilation, identifierName.Identifier.Text);
-            }
-        }
-        
-        return entitySymbol;
     }
 
     /// <summary>
@@ -359,81 +259,33 @@ public sealed class DtoGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Extracts the set of excluded property names from the [GenerateDto] attribute.
+    /// Gets the value of a named argument of an attribute, such as <c>Exclude = [...]</c>.
     /// </summary>
-    /// <param name="ctx">The generator syntax context.</param>
-    /// <param name="attribute">The attribute syntax.</param>
-    /// <returns>A set of excluded property names.</returns>
-    /// <example>
-    /// // [GenerateDto(typeof(User), Exclude = ["Password", nameof(User.Secret)])]
-    /// </example>
-    private static HashSet<string> ExtractExcludedPropertiesFromAttribute(GeneratorSyntaxContext ctx, AttributeSyntax attribute)
+    /// <param name="attribute">The attribute data.</param>
+    /// <param name="name">The property name.</param>
+    /// <returns>The argument value, or null when the argument is absent.</returns>
+    private static TypedConstant? GetNamedArgument(AttributeData attribute, string name)
     {
-        foreach (var arg in attribute.ArgumentList!.Arguments.Skip(1))
+        foreach (var argument in attribute.NamedArguments)
         {
-            if (arg.NameEquals?.Name.Identifier.Text == ExcludeParameterName)
-            {
-                return ExtractExcludedPropertiesFromExpression(ctx, arg.Expression);
-            }
-        }
-
-        return new HashSet<string>();
-    }
-
-    /// <summary>
-    /// Extracts the set of included property names from the [GenerateDto] attribute.
-    /// </summary>
-    /// <param name="ctx">The generator syntax context.</param>
-    /// <param name="attribute">The attribute syntax.</param>
-    /// <returns>A set of included property names.</returns>
-    /// <example>
-    /// // [GenerateDto(typeof(User), Include = ["Name", "Email", nameof(User.Phone)])]
-    /// </example>
-    private static HashSet<string> ExtractIncludedPropertiesFromAttribute(GeneratorSyntaxContext ctx, AttributeSyntax attribute)
-    {
-        foreach (var arg in attribute.ArgumentList!.Arguments.Skip(1))
-        {
-            if (arg.NameEquals?.Name.Identifier.Text == IncludeParameterName)
-            {
-                return ExtractExcludedPropertiesFromExpression(ctx, arg.Expression);
-            }
-        }
-
-        return new HashSet<string>();
-    }
-
-    /// <summary>
-    /// Extracts the IgnoreComplexType flag from the [GenerateDto] attribute.
-    /// </summary>
-    /// <param name="ctx">The generator syntax context.</param>
-    /// <param name="attribute">The attribute syntax.</param>
-    /// <returns>
-    /// The constant bool value if IgnoreComplexType is explicitly set to a bool constant; otherwise
-    /// <see langword="null"/> (argument absent, or expression is not a constant bool) to signal "use
-    /// project-wide/default resolution".
-    /// </returns>
-    /// <example>
-    /// // [GenerateDto(typeof(User), IgnoreComplexType = true)]
-    /// </example>
-    private static bool? ExtractIgnoreComplexTypeFromAttribute(GeneratorSyntaxContext ctx, AttributeSyntax attribute)
-    {
-        foreach (var arg in attribute.ArgumentList!.Arguments.Skip(1))
-        {
-            if (arg.NameEquals?.Name.Identifier.Text == IgnoreComplexTypeParameterName)
-            {
-                // Try to get the constant value
-                if (arg.Expression != null)
-                {
-                    var constantValue = ctx.SemanticModel.GetConstantValue(arg.Expression);
-                    if (constantValue.HasValue && constantValue.Value is bool boolValue)
-                    {
-                        return boolValue;
-                    }
-                }
-            }
+            if (argument.Key == name)
+                return argument.Value;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Converts a <c>string[]</c> argument value to a set. An absent or <c>null</c> array is an empty set, and so
+    /// is a value that does not convert to <c>string[]</c>: the compiler reports it as an error constant with no value.
+    /// </summary>
+    /// <param name="value">The argument value.</param>
+    /// <returns>The set of string elements.</returns>
+    private static HashSet<string> ToStringSet(TypedConstant? value)
+    {
+        return value is { IsNull: false } array
+            ? new HashSet<string>(array.Values.Select(element => element.Value).OfType<string>())
+            : new HashSet<string>();
     }
 
     /// <summary>

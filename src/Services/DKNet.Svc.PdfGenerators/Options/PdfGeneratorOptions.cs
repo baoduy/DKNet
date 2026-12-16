@@ -23,14 +23,6 @@ public class PdfGeneratorOptions
     public bool AllowPrivateNetworkRequests { get; set; }
 
     /// <summary>
-    ///     Runs JavaScript in the rendered content. Off by default so caller-supplied content cannot run scripts
-    ///     on the server. Enable it only for content you fully trust: WebSocket and WebRTC connections a script
-    ///     opens are not covered by the request guard that <see cref="AllowPrivateNetworkRequests" /> controls.
-    ///     <value>Default: <see langword="false" />.</value>
-    /// </summary>
-    public bool EnableJavaScript { get; set; }
-
-    /// <summary>
     ///     Auto detect the language for code blocks without specfied language.
     ///     <value>Default: <see langword="false" />.</value>
     /// </summary>
