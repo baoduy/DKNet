@@ -349,5 +349,64 @@ public sealed class IdempotencyInMemoryStoreTests
         backing.Values.ShouldAllBe(v => v == live);
     }
 
+    // DRK-2642 D5 / R5: releasing a key that holds the in-flight reservation removes it.
+    [Fact]
+    public async Task ReleaseKeyAsync_WhenKeyHoldsReservation_RemovesKeySoNextCallerReserves()
+    {
+        // Arrange
+        IIdempotencyKeyStore store = CreateStore();
+        var keyInfo = NewKeyInfo();
+        (await store.IsKeyProcessedAsync(keyInfo)).processed.ShouldBeFalse(); // reserve
+        (await store.IsKeyProcessedAsync(keyInfo)).ShouldBe((true, null)); // reservation in place
+
+        // Act
+        await store.ReleaseKeyAsync(keyInfo);
+
+        // Assert
+        (await store.IsKeyProcessedAsync(keyInfo)).ShouldBe((false, null));
+    }
+
+    // DRK-2642 D6 / R5: a completed response is never removed by a release.
+    [Fact]
+    public async Task ReleaseKeyAsync_WhenKeyHoldsCompletedResponse_KeepsCachedResponse()
+    {
+        // Arrange
+        IIdempotencyKeyStore store = CreateStore();
+        var keyInfo = NewKeyInfo();
+        await store.IsKeyProcessedAsync(keyInfo); // reserve
+        var cached = new CachedResponse
+        {
+            StatusCode = 201,
+            Body = "{\"id\":1}",
+            ContentType = "application/json",
+            CreatedAt = DateTimeOffset.UtcNow,
+            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
+        };
+        await store.MarkKeyAsProcessedAsync(keyInfo, cached);
+
+        // Act
+        await store.ReleaseKeyAsync(keyInfo);
+
+        // Assert
+        var (processed, response) = await store.IsKeyProcessedAsync(keyInfo);
+        processed.ShouldBeTrue();
+        response.ShouldBe(cached);
+    }
+
+    // DRK-2642 D7: releasing an absent key is a no-op.
+    [Fact]
+    public async Task ReleaseKeyAsync_WhenKeyIsAbsent_DoesNothing()
+    {
+        // Arrange
+        IIdempotencyKeyStore store = CreateStore();
+        var keyInfo = NewKeyInfo();
+
+        // Act
+        await Should.NotThrowAsync(() => store.ReleaseKeyAsync(keyInfo).AsTask());
+
+        // Assert
+        GetBackingStore((IdempotencyInMemoryStore)store).ShouldBeEmpty();
+    }
+
     #endregion
 }
