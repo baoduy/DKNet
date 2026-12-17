@@ -329,6 +329,12 @@ public class LocalBlobService(IOptions<LocalDirectoryOptions> options, ILogger<L
         {
             throw new InvalidOperationException("File already existed", ex);
         }
+        catch (IOException ex) when (!blob.Overwrite && Directory.Exists(finalFile))
+        {
+            // A directory at the path fails CreateNew with "already exists"; keep the access-denied error
+            // FileMode.Create raises for it, so this case behaves as it did before the save was made atomic.
+            throw new UnauthorizedAccessException($"Access to the path '{finalFile}' is denied.", ex);
+        }
 
         await using (fileStream)
             await content.CopyToAsync(fileStream, cancellationToken);

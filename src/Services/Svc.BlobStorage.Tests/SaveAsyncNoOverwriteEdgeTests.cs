@@ -35,18 +35,21 @@ public class SaveAsyncNoOverwriteEdgeTests(LocalBlobServiceFixture local, S3Blob
     }
 
     [Fact]
-    public async Task Local_SaveAsync_NoOverwriteOntoExistingDirectory_IsNotReportedAsExistingFile()
+    public async Task Local_SaveAsync_NoOverwriteOntoExistingDirectory_ThrowsAccessDeniedAsBefore()
     {
-        // DRK-2643 D3/D5: an IOException raised while no file exists at the path propagates untranslated.
+        // DRK-2643 D5/R4: a directory at the file's path still fails with the access-denied error the
+        // FileMode.Create save raised, never with "File already existed".
         var name = $"dir-{Guid.NewGuid():N}.txt";
-        Directory.CreateDirectory(Path.Combine(local.TestRoot, name));
+        var path = Path.Combine(local.TestRoot, name);
+        Directory.CreateDirectory(path);
 
         var action = () => local.Service.SaveAsync(
             new BlobDetails.BlobData(name, new BinaryData("data"u8.ToArray()))
                 { Overwrite = false, Type = BlobTypes.File });
 
-        var ex = await Should.ThrowAsync<Exception>(action);
-        ex.ShouldNotBeOfType<InvalidOperationException>();
+        var ex = await action.ShouldThrowAsync<UnauthorizedAccessException>();
+        ex.Message.ShouldBe($"Access to the path '{path}' is denied.");
+        Directory.Exists(path).ShouldBeTrue();
     }
 
     [Fact]
