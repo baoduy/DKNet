@@ -296,6 +296,11 @@ public class LocalBlobService(IOptions<LocalDirectoryOptions> options, ILogger<L
     ///     Saves the provided blob stream to the local file system, creating directories as necessary, without
     ///     buffering the whole payload into memory.
     /// </summary>
+    /// <remarks>
+    ///     With <see cref="BlobDetails.BlobStreamData.Overwrite" /> set to <c>false</c> the file is created with
+    ///     <see cref="FileMode.CreateNew" />, so concurrent saves of one new name are atomic: exactly one succeeds and
+    ///     every other caller gets <see cref="InvalidOperationException" />.
+    /// </remarks>
     /// <param name="blob">The blob name, stream content and metadata to store.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>The original blob name when the save completes.</returns>
@@ -312,9 +317,22 @@ public class LocalBlobService(IOptions<LocalDirectoryOptions> options, ILogger<L
 
         if (!Directory.Exists(directory)) Directory.CreateDirectory(directory!);
 
-        await using var fileStream =
-            new FileStream(finalFile, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-        await content.CopyToAsync(fileStream, cancellationToken);
+        // CreateNew makes the no-overwrite check atomic: when several callers race past the pre-check above,
+        // the file system lets exactly one create the file and the rest fail here.
+        FileStream fileStream;
+        try
+        {
+            fileStream = new FileStream(finalFile, blob.Overwrite ? FileMode.Create : FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 81920, useAsync: true);
+        }
+        catch (IOException ex) when (!blob.Overwrite && File.Exists(finalFile))
+        {
+            throw new InvalidOperationException("File already existed", ex);
+        }
+
+        await using (fileStream)
+            await content.CopyToAsync(fileStream, cancellationToken);
+
         return blob.Name;
     }
 

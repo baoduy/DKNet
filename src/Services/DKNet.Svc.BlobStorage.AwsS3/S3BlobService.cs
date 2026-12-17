@@ -395,6 +395,11 @@ public sealed class S3BlobService(IOptions<S3Options> options, ILogger<S3BlobSer
     ///     Uploads the provided blob stream to S3 and returns the saved blob name. The stream is handed directly
     ///     to the S3 client's request rather than being copied through <see cref="BinaryData" /> first.
     /// </summary>
+    /// <remarks>
+    ///     With <see cref="BlobDetails.BlobStreamData.Overwrite" /> set to <c>false</c> the put carries
+    ///     <c>If-None-Match: *</c>, so concurrent saves of one new key are atomic: exactly one succeeds and every
+    ///     other caller gets <see cref="InvalidOperationException" />. The check matches the exact, case-sensitive key.
+    /// </remarks>
     /// <param name="blob">The blob name, stream content and metadata to upload.</param>
     /// <param name="cancellationToken">Cancellation token for the async operation.</param>
     /// <returns>The original blob name when the upload completes.</returns>
@@ -402,10 +407,6 @@ public sealed class S3BlobService(IOptions<S3Options> options, ILogger<S3BlobSer
         CancellationToken cancellationToken = default)
     {
         var content = ValidateFile(blob);
-
-        var existed = await CheckExistsAsync(blob, cancellationToken);
-        if (existed && !blob.Overwrite)
-            throw new InvalidOperationException($"File {blob.Name} is not allowed to override.");
 
         var location = GetBlobLocation(blob).TrimStart('/');
         var client = await GetS3ClientAsync(cancellationToken);
@@ -419,7 +420,20 @@ public sealed class S3BlobService(IOptions<S3Options> options, ILogger<S3BlobSer
             DisablePayloadSigning = _options.DisablePayloadSigning
         };
 
-        await client.PutObjectAsync(uploadRequest, cancellationToken);
+        // Conditional write: S3 rejects the put atomically when the key already exists.
+        if (!blob.Overwrite) uploadRequest.IfNoneMatch = "*";
+
+        try
+        {
+            await client.PutObjectAsync(uploadRequest, cancellationToken);
+        }
+        catch (AmazonS3Exception e) when (e.StatusCode == HttpStatusCode.PreconditionFailed ||
+                                          (e.StatusCode == HttpStatusCode.Conflict &&
+                                           e.ErrorCode == "ConditionalRequestConflict"))
+        {
+            throw new InvalidOperationException($"File {blob.Name} is not allowed to override.", e);
+        }
+
         return blob.Name;
     }
 
