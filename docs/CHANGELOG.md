@@ -108,17 +108,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registrations keep behaving exactly as before.
 
 ### Changed
+- **Breaking (behaviour):** `DKNet.EfCore.Extensions` `SaveChangesWithConcurrencyHandlingAsync` no longer reports
+  success for a write it dropped. When the concurrency handler keeps answering `RetrySaveChanges` and the retries
+  exceed `IEfCoreExceptionHandler.MaxRetryCount` (default `3`), the method now rethrows the last
+  `DbUpdateConcurrencyException`, with its original stack trace, instead of returning `0`. Every caller now sees
+  it: `IRepositorySpec.SaveChangesAsync` throws; the SlimBus auto-save interceptor fails the request instead of
+  returning the handler's success response for a change that was never persisted; and the `DKNet.AspCore.Extensions`
+  `MapDeleteById` endpoints answer `409 Conflict` instead of `204 No Content` for a delete that was never
+  persisted. `IgnoreChanges` still returns `0` and `RethrowException` still rethrows on the first conflict. Callers
+  that relied on `0` for an exhausted conflict must now catch `DbUpdateConcurrencyException`.
 - **Breaking, security-motivated:** `DKNet.Svc.PdfGenerators` no longer lets rendered HTML or Markdown make the
   server request internal hosts. Every request the page issues while rendering is now checked: a request to a
   loopback, unspecified, link-local (including `169.254.169.254` cloud metadata), private (RFC 1918), CGNAT or
   unique-local address — directly, through a host name that resolves to one, or in IPv4-mapped IPv6 form — is
   aborted, as is a host name that does not resolve. A scheme other than `http`, `https` or `data` is always
-  aborted. Page JavaScript is now off by default. Previously an `<img>`, `<iframe>`, `<link>` or script in
+  aborted. Page JavaScript is now off. Previously an `<img>`, `<iframe>`, `<link>` or script in
   caller-supplied content made the PDF process fetch any URL it named, and an iframe could print the response into
   the PDF (SSRF). Migration: for content you fully trust, set `PdfGeneratorOptions.AllowPrivateNetworkRequests`
-  to reach private hosts and `PdfGeneratorOptions.EnableJavaScript` to run scripts. With JavaScript on, WebSocket
-  and WebRTC connections a script opens are not covered by the request check. Both options are code-only and
-  cannot be set from Markdown front matter.
+  to reach private hosts. The option is code-only and cannot be set from Markdown front matter. There is no
+  opt-in for JavaScript: see the `EnableJavaScript` entry under [Removed](#removed).
 - **Breaking, security-motivated:** `DKNet.Svc.BlobStorage.AwsS3` and `DKNet.Svc.BlobStorage.AzureStorage` folder
   operations now stop at the `/` boundary. An S3 folder `DeleteAsync` whose name is empty or `"/"` now throws
   `ArgumentException` (`ParamName` `blob`) and deletes nothing — previously it deleted every object in the bucket.
@@ -292,8 +300,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`httpContext.User.FindFirst(claimType)?.Value ?? "system-account"`, or the header equivalent) before
   substituting, or it silently overrides every caller who *does* have the claim or header. See
   [DKNet.AspCore.Extensions](DKNet.AspCore.Extensions/index.md).
+- **Breaking, security-motivated:** `PdfGeneratorOptions.EnableJavaScript`, and the never-raised event contract
+  `IConversionEvents`, `AsyncConversionEventHandler<TEventArgs>`, `MarkdownEventArgs`, `TemplateModelEventArgs` and
+  `PdfEventArgs` (`DKNet.Svc.PdfGenerators`). No conversion path runs JavaScript any more, in any frame — main
+  page, `srcdoc`, `data:` and cross-site iframes, inline event handlers, header/footer templates, and raw
+  `<script>` in Markdown: Chromium is launched with `--blink-settings=scriptEnabled=false` and every page also
+  turns scripts off. `PdfGenerator` never implemented `IConversionEvents` or fired `HtmlConverting`,
+  `TemplateModelCreating` or `TempPdfCreated`, so a subscriber never received a callback. Neither has a
+  replacement. Migration: pre-render content that needs a script to build itself (charts, client-side
+  templating) to static HTML before you pass it to `PdfGenerator`; delete references to the event types, change
+  the Markdown or HTML before the call, and post-process the PDF through the path the call returns.
 
 ### Fixed
+- `DKNet.AspCore.Idempotency` no longer records a failed request as a processed one (DRK-2637). The endpoint
+  filter decides what to cache before the handler's result executes. A result that sets its status only when it
+  executes — the `ErrorResponseResult` that `Result.Fail(..).Response()` returns, or any other `IResult` that is
+  neither an `IStatusCodeHttpResult` nor an `EmptyHttpResult` — used to be stored as a processed `200 "{}"`, so a
+  same-key retry got `409` or, under `CachedResult`, a fake `200`. Such a result is now not recorded. When it
+  executes with a status of 400 or more, its in-flight reservation is released before the response is sent, so an
+  immediate retry runs the handler again; below 400 the reservation is kept until it expires. A `Results<…>` union
+  is unwrapped first, so the result inside it decides the status and the cached body. Under `CachedResult` a replay
+  now returns the original status, `Content-Type` and body. Every result falls into one of four classes. A result
+  known to write no body (`Ok()`, `Created()`, `Accepted()`, `NoContent()`, `StatusCode(..)`, the body-less error
+  results, `Result.Ok().Response()`, a `void` handler, or a value result whose value is `null`) is stored without a
+  body and replayed with its status only; before, the replay carried a serialized copy of the result object, and a
+  `204` replay failed with `500`. `Text`, `Content`, UTF-8 content results and a handler that returns a bare
+  `string` replay their raw text; before, they replayed JSON. A value is still replayed as JSON, now with the
+  result's own `Content-Type` (for example a custom media type passed to `TypedResults.Json`). Any other result,
+  such as `TypedResults.ServerSentEvents(..)`, is not cached: a same-key retry gets the in-flight `409` instead of
+  an empty `200`.
+- `DKNet.EfCore.AuditLogs` and `DKNet.EfCore.Events` now publish each row change once when a hook's `BeforeSaveAsync`
+  starts a nested `SaveChangesAsync` on the same `DbContext` (DRK-2695). The nested save also writes the outer save's
+  still-pending entities, so both save levels saw them, and one insert, update or delete published its audit entry and
+  its `[RaisesEvent]` declared event twice, in either hook registration order. The nested level's copy is kept,
+  because that save wrote the row. Events queued with `AddEvent` were already published once and are unchanged, and
+  so is the hook contract every other hook sees. See [DKNet.EfCore.AuditLogs](DKNet.EfCore.AuditLogs/index.md) and
+  [DKNet.EfCore.Events](DKNet.EfCore.Events/index.md).
 - `DKNet.Svc.BlobStorage.AzureStorage` now stores the caller's `ContentType` when it saves a blob (DRK-2486). The
   adapter used to drop it and Azure stored every blob as `application/octet-stream`, so `GetAsync` and
   `ListItemsAsync` returned that instead of what was saved. Both `SaveAsync` overloads now send `ContentType` as the

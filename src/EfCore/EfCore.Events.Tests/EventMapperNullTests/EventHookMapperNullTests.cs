@@ -28,6 +28,22 @@ public class EventHookMapperNullTests(EventMapperNullFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task SaveChangesAsync_WithDeclaredEventsAndNoMapper_ThrowsEventExceptionNamingImapper()
+    {
+        // Arrange - Order's create rules declare OrderPlacedEvent (twice, raised once) and OrderRecordedEvent
+        await using var scope = fixture.Provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<DddContext>();
+        db.Set<Order>().Add(new Order("No Mapper Pte Ltd", "Pending", string.Empty, "verify"));
+
+        // Act
+        var exception = await Should.ThrowAsync<EventException>(() => db.SaveChangesAsync());
+
+        // Assert
+        exception.Message.ShouldBe(
+            "Entity raised 2 declared event(s) via [RaisesEvent], which map the entity onto the event type and therefore require an IMapper registration. Register one to use declared domain events.");
+    }
+
+    [Fact]
     public async Task SaveChangesAsync_WithDirectEventAndNoMapper_PublishesEventWithoutThrowing()
     {
         // Arrange

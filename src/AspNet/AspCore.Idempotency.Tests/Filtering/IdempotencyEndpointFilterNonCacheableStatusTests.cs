@@ -30,5 +30,27 @@ public class IdempotencyEndpointFilterNonCacheableStatusTests(ApiFixtureThrowCon
         ((int)response.StatusCode).ShouldBe((int)HttpStatusCode.NotFound);
     }
 
+    [Fact]
+    public async Task InvokeAsync_WhenRetryFollowsNotCacheableFailureStatus_RetryReachesHandlerInsteadOf409()
+    {
+        // Arrange - DRK-2642 D3: /api/rejects always answers 404, which is never cached. The failed request
+        // must release its in-flight reservation, so the same-key retry reaches the handler again.
+        var client = fixture.CreateClient();
+        var idempotencyKey = Guid.NewGuid().ToString();
+
+        // Act
+        var responses = new List<HttpResponseMessage>();
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/api/rejects");
+            request.Headers.Add("X-Idempotency-Key", idempotencyKey);
+            responses.Add(await client.SendAsync(request));
+        }
+
+        // Assert
+        ((int)responses[0].StatusCode).ShouldBe((int)HttpStatusCode.NotFound);
+        ((int)responses[1].StatusCode).ShouldBe((int)HttpStatusCode.NotFound);
+    }
+
     #endregion
 }

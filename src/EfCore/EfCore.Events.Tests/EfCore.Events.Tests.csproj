@@ -52,4 +52,9 @@
         <Compile Include="..\DKNet.EfCore.DtoGenerator\GenerateDtoAttribute.cs" Link="GeneratedAttributes\GenerateDtoAttribute.cs"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- DRK-2695: one scripted nesting hook shared with EfCore.AuditLogs.Tests instead of a copy. -->
+        <Compile Include="..\EfCore.AuditLogs.Tests\ScriptedBeforeSaveHook.cs" Link="Shared\ScriptedBeforeSaveHook.cs"/>
+    </ItemGroup>
+
 </Project>

@@ -1,6 +1,3 @@
-using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Sockets;
 using DKNet.Svc.PdfGenerators;
 using DKNet.Svc.PdfGenerators.Options;
 using Shouldly;
@@ -9,7 +6,7 @@ namespace Svc.PdfGenerators.Tests;
 
 /// <summary>
 ///     Acceptance tests for DRK-1902: rendering caller-supplied HTML must not make the server request
-///     loopback / private hosts, and must not run page JavaScript, unless the consumer opts in.
+///     loopback / private hosts unless the consumer opts in, and must never run page JavaScript.
 ///     A local HTTP listener on loopback records every request Chromium sends while rendering.
 ///     Each test awaits the PDF before it asserts on the listener, so a zero is never a timing artefact.
 /// </summary>
@@ -107,43 +104,13 @@ public class PdfGeneratorSsrfGuardTests
     }
 
     [Fact]
-    public async Task ConvertHtmlAsync_AllowPrivateNetworkRequestsWithJavaScriptEnabled_RunsPageScripts()
-    {
-        // Arrange
-        await using var listener = ProbeListener.Start();
-        var html = ScriptProbeHtml(listener);
-        await using var generator = new PdfGenerator(new PdfGeneratorOptions
-        {
-            AllowPrivateNetworkRequests = true,
-            EnableJavaScript = true
-        });
-        var pdfPath = NewPdfPath();
-
-        try
-        {
-            // Act
-            var result = await generator.ConvertHtmlAsync(html, pdfPath);
-
-            // Assert
-            File.Exists(result).ShouldBeTrue();
-            listener.Paths.ShouldContain("/img");
-            listener.Paths.ShouldContain("/js");
-        }
-        finally
-        {
-            if (File.Exists(pdfPath)) File.Delete(pdfPath);
-        }
-    }
-
-    [Fact]
-    public void PdfGeneratorOptions_NewInstance_DisablesPrivateNetworkRequestsAndJavaScript()
+    public void PdfGeneratorOptions_NewInstance_DisablesPrivateNetworkRequests()
     {
         // Act
         var options = new PdfGeneratorOptions();
 
         // Assert
         options.AllowPrivateNetworkRequests.ShouldBeFalse();
-        options.EnableJavaScript.ShouldBeFalse();
     }
 
     private static string NewPdfPath() => Path.Combine(Path.GetTempPath(), $"ssrf-probe-{Guid.NewGuid():N}.pdf");
@@ -164,106 +131,4 @@ public class PdfGeneratorSsrfGuardTests
           """;
 
     #endregion
-
-    /// <summary>
-    ///     Loopback HTTP listener answering every request with <c>200 OK</c> and recording its path.
-    ///     Registers both <c>127.0.0.1</c> and <c>localhost</c> prefixes so neither host name is rejected
-    ///     before it is recorded.
-    /// </summary>
-    private sealed class ProbeListener : IAsyncDisposable
-    {
-        #region Fields
-
-        private readonly HttpListener _listener = new();
-        private readonly Task _loop;
-        private readonly ConcurrentQueue<string> _paths = new();
-
-        #endregion
-
-        #region Constructors
-
-        private ProbeListener(int port)
-        {
-            IpUrl = $"http://127.0.0.1:{port}";
-            LocalhostUrl = $"http://localhost:{port}";
-            _listener.Prefixes.Add($"{IpUrl}/");
-            _listener.Prefixes.Add($"{LocalhostUrl}/");
-            _listener.Start();
-            _loop = Task.Run(AcceptLoopAsync);
-        }
-
-        #endregion
-
-        #region Properties
-
-        public string IpUrl { get; }
-
-        public string LocalhostUrl { get; }
-
-        public IReadOnlyCollection<string> Paths => _paths.ToArray();
-
-        #endregion
-
-        #region Methods
-
-        public static ProbeListener Start()
-        {
-            // HttpListener cannot bind port 0, so a free port is probed then re-bound — another process or a
-            // parallel test (e.g. a Chrome instance) can take it in between, so retry with a fresh port.
-            for (var attempt = 1;; attempt++)
-            {
-                var probe = new TcpListener(IPAddress.Loopback, 0);
-                probe.Start();
-                var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-                probe.Stop();
-                try
-                {
-                    return new ProbeListener(port);
-                }
-                catch (HttpListenerException) when (attempt < 10)
-                {
-                }
-            }
-        }
-
-        private async Task AcceptLoopAsync()
-        {
-            while (_listener.IsListening)
-            {
-                HttpListenerContext context;
-                try
-                {
-                    context = await _listener.GetContextAsync();
-                }
-                catch (Exception) when (!_listener.IsListening)
-                {
-                    return;
-                }
-
-                _paths.Enqueue(context.Request.Url!.AbsolutePath);
-                context.Response.StatusCode = 200;
-                context.Response.ContentType = "text/plain";
-                var body = "ok"u8.ToArray();
-                context.Response.ContentLength64 = body.Length;
-                await context.Response.OutputStream.WriteAsync(body);
-                context.Response.Close();
-            }
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            _listener.Stop();
-            _listener.Close();
-            try
-            {
-                await _loop;
-            }
-            catch (Exception)
-            {
-                // listener shut down while a request was in flight
-            }
-        }
-
-        #endregion
-    }
 }

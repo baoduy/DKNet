@@ -269,5 +269,29 @@ internal abstract class IdempotencyRelationalStore<TContext>(
         }
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    ///     One conditional <c>ExecuteDeleteAsync</c>: the row is deleted only while it still holds the
+    ///     <c>StatusCode == 102</c> reservation, so a completed response is never removed.
+    ///     ponytail: a handler that outlives <see cref="IdempotencyOptions.InFlightReservationTimeout" /> may
+    ///     release a successor's reclaimed reservation (same exposure as today's expiry reclaim). Add a
+    ///     per-reservation token to the sentinel if that window matters.
+    /// </remarks>
+    public async ValueTask ReleaseKeyAsync(IdempotentKeyInfo keyInfo)
+    {
+        var sanitizedKey = IdempotencyKeyEntity.SanitizeKey(keyInfo.CompositeKey);
+
+        var factory = _scope.ServiceProvider.GetRequiredService<IDbContextFactory<TContext>>();
+        await using var dbContext = await factory.CreateDbContextAsync();
+        await EnsureDatabaseCreatedAsync(dbContext);
+
+        var deleted = await dbContext.IdempotencyKeys
+            .Where(k => k.CompositeKey == sanitizedKey && k.StatusCode == ReservationStatusCode)
+            .ExecuteDeleteAsync()
+            .ConfigureAwait(false);
+
+        logger.LogDebug("Released {Count} in-flight reservation row(s): {Key}", deleted, sanitizedKey);
+    }
+
     #endregion
 }
