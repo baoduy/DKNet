@@ -312,6 +312,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Markdown or HTML before the call, and post-process the PDF through the path the call returns.
 
 ### Fixed
+- `DKNet.Svc.BlobStorage.Local` and `DKNet.Svc.BlobStorage.AwsS3` now save atomically when `Overwrite = false`
+  (DRK-2643). Both adapters used to check for the blob and then write it, so concurrent saves of one new name could
+  all succeed and the last write won. Now exactly one save succeeds and the stored content is that caller's payload.
+  Every other caller gets the adapter's existing `InvalidOperationException`, the same guarantee the Azure adapter
+  already gave. Exception types and messages are unchanged.
+  - **S3:** the existence check before `PutObject` is gone. A no-overwrite put now sends `If-None-Match: *`, and a
+    `412 Precondition Failed` (or `409 ConditionalRequestConflict`) becomes the existing `InvalidOperationException`.
+    An S3-compatible backend must honour `If-None-Match: *`. A backend that ignores the header overwrites an existing
+    object even on a single save, and one that rejects it fails every `Overwrite = false` save. AWS S3 and MinIO
+    honour it.
+  - **Local:** a name with no extension (which defaults to `BlobTypes.Directory`) that already exists as a file is now
+    rejected with `InvalidOperationException("File already existed")` when `Overwrite = false`. Before, the existence
+    check missed the file and the save silently overwrote it. The S3 and Azure adapters already rejected it.
+  - **Local:** a failed or cancelled save no longer leaves a partial file. The payload is written to a temp file in the
+    target folder and moved into place, so the path stays as it was: absent, or holding the old content. Before, a
+    failed `Overwrite = false` save left a truncated file that blocked every retry with "File already existed".
 - `DKNet.AspCore.Idempotency` no longer records a failed request as a processed one (DRK-2637). The endpoint
   filter decides what to cache before the handler's result executes. A result that sets its status only when it
   executes — the `ErrorResponseResult` that `Result.Fail(..).Response()` returns, or any other `IResult` that is
