@@ -33,6 +33,7 @@ public class InputSafetyGuardPayloadTests
     [InlineData("""{"data":"<script>alert(1)</script>"}""", "Data")]
     [InlineData("""{"data":{"<script>alert(1)</script>":1}}""", "Data[0].Key")]
     [InlineData("""{"data":[{"a":1},{"b":"<script>alert(1)</script>"}]}""", "Data[1][0].Value")]
+    [InlineData("""{"data":{"a":"ok","b":"<script>alert(1)</script>"}}""", "Data[1].Value")]
     public void Guard_JsonNodeString_RefusedAtItsJsonPath(string json, string path) =>
         Validate(Bind(json)).ShouldHaveOutcome(Script, "input.script-markup", path);
 
@@ -45,6 +46,14 @@ public class InputSafetyGuardPayloadTests
     public void Guard_JsonNodeNested17Levels_RefusedTooDeep() =>
         Validate(Bind($$"""{"data":{{Arrays(16)}}}""")).ShouldHaveOutcome(
             null,
+            "input.too-deep",
+            "Data" + string.Concat(Enumerable.Repeat("[0]", 15)));
+
+    // R2: the first too-deep ends the walk; a later member is not checked.
+    [Fact]
+    public void Guard_TooDeepThenScriptInALaterMember_OnlyTooDeep() =>
+        Validate(Bind($$"""{"data":{{Arrays(16)}},"callback":"javascript:alert(1)"}""")).ShouldHaveOutcome(
+            "javascript:alert(1)",
             "input.too-deep",
             "Data" + string.Concat(Enumerable.Repeat("[0]", 15)));
 
@@ -64,6 +73,7 @@ public class InputSafetyGuardPayloadTests
     [InlineData("""{"extra":"<script>alert(1)</script>"}""", "Extra")]
     [InlineData("""{"extra":{"k":["ok","<script>alert(1)</script>"]}}""", "Extra[0].Value[1]")]
     [InlineData("""{"extra":{"<script>alert(1)</script>":true}}""", "Extra[0].Key")]
+    [InlineData("""{"extra":{"a":1,"b":"<script>alert(1)</script>"}}""", "Extra[1].Value")]
     public void Guard_JsonElementString_RefusedAtItsPath(string json, string path) =>
         Validate(Bind(json)).ShouldHaveOutcome(Script, "input.script-markup", path);
 
@@ -77,6 +87,22 @@ public class InputSafetyGuardPayloadTests
             null,
             "input.too-deep",
             "Extra" + string.Concat(Enumerable.Repeat("[0]", 15)));
+
+    // R2 on JSON objects: each nested object is a level, for JsonNode and JsonElement alike.
+    [Theory]
+    [InlineData("data", "Data")]
+    [InlineData("extra", "Extra")]
+    public void Guard_JsonObjectsNested17Levels_RefusedTooDeep(string member, string path) =>
+        Validate(Bind($$"""{"{{member}}":{{Objects(16)}}}""")).ShouldHaveOutcome(
+            null,
+            "input.too-deep",
+            path + string.Concat(Enumerable.Repeat("[0].Value", 15)));
+
+    [Theory]
+    [InlineData("data")]
+    [InlineData("extra")]
+    public void Guard_JsonObjectsNested16Levels_Accepted(string member) =>
+        Validate(Bind($$"""{"{{member}}":{{Objects(15)}}}""")).ShouldHaveOutcome(null, null);
 
     [Fact]
     public void Guard_JsonStrings_GetTheSqlCheckWhenItIsOn()
@@ -171,6 +197,9 @@ public class InputSafetyGuardPayloadTests
         JsonSerializer.Deserialize<JsonPayloadRequest>(json, JsonSerializerOptions.Web)!;
 
     private static string Arrays(int count) => new string('[', count) + new string(']', count);
+
+    private static string Objects(int count) =>
+        string.Concat(Enumerable.Repeat("""{"a":""", count)) + "1" + new string('}', count);
 }
 
 [InputSafetyGuard]

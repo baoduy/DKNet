@@ -20,6 +20,7 @@ public class InputSafetyRuleEdgeTests
     [InlineData("jav\tascript:alert(1)", "input.script-markup")] // browsers strip tab, CR and LF in a URL scheme
     [InlineData("java\r\nscript:alert(1)", "input.script-markup")]
     [InlineData("<b title=\"a>b\">bold</b>", null)]
+    [InlineData("<a data-onx=1>link</a>", null)] // "on" inside an attribute name is not an event attribute
     [InlineData("<p class=\"online\">hi</p>", null)]
     [InlineData("Meet on=Monday", null)]
     [InlineData("<b>onclick=go()", null)]
