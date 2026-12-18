@@ -19,9 +19,9 @@ public class XunitV3GuardTests
 
     #region Methods
 
-    /// <summary>Scenario: Test code uses xunit.v3 only — each of the 27 test projects.</summary>
+    /// <summary>Scenario: Test code uses xunit.v3 only — each of the 28 test projects.</summary>
     [Fact]
-    public void TestCodeUsesXunitV3Only_EachOfThe27TestProjects()
+    public void TestCodeUsesXunitV3Only_EachOfThe28TestProjects()
     {
         var src = Path.Combine(FindRepoRoot(), "src");
         var testProjects = Directory.EnumerateFiles(src, "*.csproj", SearchOption.AllDirectories)
@@ -29,7 +29,7 @@ public class XunitV3GuardTests
             .Where(p => Includes(p, "PackageReference").Contains("Microsoft.NET.Test.Sdk"))
             .ToList();
 
-        testProjects.Count.ShouldBe(27, "test projects referencing Microsoft.NET.Test.Sdk under src/");
+        testProjects.Count.ShouldBe(28, "test projects referencing Microsoft.NET.Test.Sdk under src/");
         Offenders(testProjects, "PackageReference").ShouldBeEmpty();
         Offenders([Path.Combine(src, "Directory.Packages.props")], "PackageVersion").ShouldBeEmpty();
     }
