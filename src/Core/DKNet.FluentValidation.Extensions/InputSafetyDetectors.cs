@@ -57,9 +57,11 @@ internal static class InputSafetyDetectors
 
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    // <script, </script, <iframe, <object, <embed, javascript: and any tag carrying an on…= event attribute.
-    private const string ScriptPattern =
-        @"</?script|<iframe|<object|<embed|javascript\s*:|<[a-z][^>]*?[\s/""']on[a-z]+\s*=";
+    // <script, </script, <iframe, <object, <embed, javascript: (browsers drop tab, CR and LF inside a URL scheme)
+    // and any tag carrying an on…= event attribute. A quoted attribute value may hold '>' without ending the tag.
+    private static readonly string ScriptPattern =
+        @"</?script|<iframe|<object|<embed|" + string.Join(@"[\t\r\n]*", "javascript".ToCharArray()) + @"\s*:"
+        + @"|<[a-z](?:""[^""]*""|'[^']*'|[^>""'])*?(?<=[\s/""'])on[a-z]+\s*=";
 
     // Keyword pairs only (a single word never matches), a quote followed by an always-true comparison
     // (both sides equal), or a quote followed by ';' or '--'.

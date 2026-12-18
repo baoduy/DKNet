@@ -31,8 +31,12 @@ internal sealed class InputSafetyGuardValidator<T> : AbstractValidator<T>
     /// <inheritdoc />
     protected override bool PreValidate(ValidationContext<T> context, ValidationResult result)
     {
+        // A null model is left to FluentValidation, which refuses it with its own exception.
+        if (context.InstanceToValidate is null)
+            return true;
+
         // Added before any rule runs, so the guard's failures come first in the shared failure list.
-        foreach (var failure in InputSafetyGuardWalker.Walk(context.InstanceToValidate!, _checkSqlPatterns))
+        foreach (var failure in InputSafetyGuardWalker.Walk(context.InstanceToValidate, _checkSqlPatterns))
             context.AddFailure(failure);
         return true;
     }
