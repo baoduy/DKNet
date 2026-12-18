@@ -14,6 +14,12 @@ public class InputSafetyRuleEdgeTests
     [InlineData("<svg/onload=alert(1)>", "input.script-markup")]
     [InlineData("<a href=\"x\"onmouseover = go()>", "input.script-markup")]
     [InlineData("<a href='x'onclick=go()>", "input.script-markup")]
+    [InlineData("<img src=\"a>b\" onerror=alert(1)>", "input.script-markup")] // I3: '>' inside a quoted value
+    [InlineData("<img src='a>b' onerror=alert(1)>", "input.script-markup")]
+    [InlineData("<a href=\"x\"\nonclick=go()>", "input.script-markup")]
+    [InlineData("jav\tascript:alert(1)", "input.script-markup")] // browsers strip tab, CR and LF in a URL scheme
+    [InlineData("java\r\nscript:alert(1)", "input.script-markup")]
+    [InlineData("<b title=\"a>b\">bold</b>", null)]
     [InlineData("<p class=\"online\">hi</p>", null)]
     [InlineData("Meet on=Monday", null)]
     [InlineData("<b>onclick=go()", null)]
