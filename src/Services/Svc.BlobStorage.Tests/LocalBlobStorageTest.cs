@@ -169,6 +169,23 @@ public class LocalBlobStorageTest(LocalBlobServiceFixture fixture) : IClassFixtu
     }
 
     [Fact]
+    public async Task SaveAsync_ConcurrentSameNewNameWithoutOverwrite_OneWinsOthersThrowAndWinnerBytesKept()
+    {
+        // DRK-2643: N concurrent saves of one new name with Overwrite = false must behave like Azure's
+        // atomic If-None-Match: exactly one wins, the rest get the existing exception, the winner's bytes stay.
+        for (var round = 0; round < ConcurrentSaveRace.Rounds; round++)
+        {
+            var fileName = $"race-{Guid.NewGuid():N}.txt";
+
+            var attempts = await ConcurrentSaveRace.RunAsync(_service, fileName);
+
+            var winner = attempts.ShouldHaveSingleWinner(fileName, "File already existed");
+            var stored = await File.ReadAllBytesAsync(Path.Combine(_testRoot, fileName));
+            stored.SequenceEqual(winner.Payload).ShouldBeTrue("stored file must hold exactly the winner's payload");
+        }
+    }
+
+    [Fact]
     public async Task SaveAsyncThrowsIfExistsAndNoOverwrite()
     {
         var filePath = Path.Combine(_testRoot, "exists.txt");

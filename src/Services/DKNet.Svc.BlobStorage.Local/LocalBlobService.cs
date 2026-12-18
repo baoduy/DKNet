@@ -296,6 +296,13 @@ public class LocalBlobService(IOptions<LocalDirectoryOptions> options, ILogger<L
     ///     Saves the provided blob stream to the local file system, creating directories as necessary, without
     ///     buffering the whole payload into memory.
     /// </summary>
+    /// <remarks>
+    ///     The payload is written to a temp file in the target directory and then moved into place, so a failed or
+    ///     cancelled save leaves the path as it was: absent, or holding the old content. With
+    ///     <see cref="BlobDetails.BlobStreamData.Overwrite" /> set to <c>false</c> the name is reserved with
+    ///     <see cref="FileMode.CreateNew" /> before the move, so concurrent saves of one new name are atomic: exactly
+    ///     one succeeds and every other caller gets <see cref="InvalidOperationException" />.
+    /// </remarks>
     /// <param name="blob">The blob name, stream content and metadata to store.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>The original blob name when the save completes.</returns>
@@ -312,9 +319,49 @@ public class LocalBlobService(IOptions<LocalDirectoryOptions> options, ILogger<L
 
         if (!Directory.Exists(directory)) Directory.CreateDirectory(directory!);
 
-        await using var fileStream =
-            new FileStream(finalFile, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-        await content.CopyToAsync(fileStream, cancellationToken);
+        // Write to a temp file beside the target, then move it into place: a failed or cancelled copy leaves
+        // nothing at the blob name.
+        var tempFile = Path.Combine(directory!, $".{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await using (var fileStream = new FileStream(tempFile, FileMode.CreateNew, FileAccess.Write,
+                             FileShare.None, 81920, useAsync: true))
+                await content.CopyToAsync(fileStream, cancellationToken);
+
+            var reserved = false;
+            try
+            {
+                // File.Move(overwrite: false) checks then renames on Unix, so it is not atomic. Reserve the name
+                // with CreateNew instead: when several callers race past the pre-check above, exactly one creates
+                // it and the rest fail here. The move then replaces the empty reservation with the full content.
+                // ponytail: a move that fails after the reservation leaves the empty reservation behind (it is
+                // never deleted, as a concurrent Overwrite = true writer may own the path by then).
+                if (!blob.Overwrite)
+                {
+                    await new FileStream(finalFile, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+                        .DisposeAsync();
+                    reserved = true;
+                }
+
+                File.Move(tempFile, finalFile, overwrite: true);
+            }
+            catch (IOException ex) when (!blob.Overwrite && !reserved && File.Exists(finalFile))
+            {
+                throw new InvalidOperationException("File already existed", ex);
+            }
+            catch (IOException ex) when (Directory.Exists(finalFile))
+            {
+                // A directory at the path fails with "already exists"; keep the access-denied error a direct
+                // FileMode.Create open raised for it, so this case behaves as it did before.
+                throw new UnauthorizedAccessException($"Access to the path '{finalFile}' is denied.", ex);
+            }
+        }
+        finally
+        {
+            // No-op once the move consumed the temp file; removes it after a failed or cancelled copy.
+            File.Delete(tempFile);
+        }
+
         return blob.Name;
     }
 

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Svc.BlobStorage.Tests.Fixtures;
 
 namespace Svc.BlobStorage.Tests;
 
@@ -233,7 +234,7 @@ public class BlobServiceTests
         var options = new BlobServiceOptions { MaxFileSizeInMb = 1 };
         var service = new TestBlobService(options);
         var payload = "test content"u8.ToArray();
-        var blobData = new BlobDetails.BlobStreamData("test.txt", new NonSeekableStream(payload));
+        var blobData = new BlobDetails.BlobStreamData("test.txt", new NonSeekableMemoryStream(payload));
 
         // Act
         var wrapped = service.TestValidateFile(blobData);
@@ -252,7 +253,7 @@ public class BlobServiceTests
         var options = new BlobServiceOptions { MaxFileSizeInMb = 1 };
         var service = new TestBlobService(options);
         var payload = new byte[2 * 1_000_000];
-        var blobData = new BlobDetails.BlobStreamData("test.txt", new NonSeekableStream(payload));
+        var blobData = new BlobDetails.BlobStreamData("test.txt", new NonSeekableMemoryStream(payload));
 
         // Act
         var wrapped = service.TestValidateFile(blobData);
@@ -307,7 +308,7 @@ public class BlobServiceTests
         // must refuse rather than silently no-op.
         var options = new BlobServiceOptions { MaxFileSizeInMb = 1 };
         var service = new TestBlobService(options);
-        var source = new NonSeekableStream("test content"u8.ToArray());
+        var source = new NonSeekableMemoryStream("test content"u8.ToArray());
         var blobData = new BlobDetails.BlobStreamData("test.txt", source);
         var wrapped = service.TestValidateFile(blobData);
 
@@ -326,40 +327,13 @@ public class BlobServiceTests
         // Arrange
         var options = new BlobServiceOptions { MaxFileSizeInMb = 1 };
         var service = new TestBlobService(options);
-        var source = new NonSeekableStream("test content"u8.ToArray());
+        var source = new NonSeekableMemoryStream("test content"u8.ToArray());
         var blobData = new BlobDetails.BlobStreamData("test.txt", source);
         var wrapped = service.TestValidateFile(blobData);
 
         // Act & Assert
         wrapped.CanWrite.ShouldBeFalse();
         Should.NotThrow(wrapped.Flush);
-    }
-
-    /// <summary>
-    ///     A stream that reports <see cref="CanSeek" /> as <c>false</c> and throws on <see cref="Length" />, to
-    ///     exercise the non-seekable branch of <c>BlobService.ValidateFile(BlobDetails.BlobStreamData)</c> the way
-    ///     a live network response stream (S3/Azure) would behave.
-    /// </summary>
-    private sealed class NonSeekableStream(byte[] data) : Stream
-    {
-        private readonly MemoryStream _inner = new(data);
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush() => _inner.Flush();
-        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     /// <summary>

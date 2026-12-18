@@ -142,6 +142,25 @@ public class S3BlobServiceTest(S3BlobServiceFixture fixture) : IClassFixture<S3B
     }
 
     [Fact]
+    public async Task SaveAsync_ConcurrentSameNewNameWithoutOverwrite_OneWinsOthersThrowAndWinnerBytesKept()
+    {
+        // DRK-2643: N concurrent saves of one new key with Overwrite = false must behave like Azure's
+        // atomic If-None-Match: exactly one wins, the rest get the existing exception, the winner's bytes stay.
+        for (var round = 0; round < ConcurrentSaveRace.Rounds; round++)
+        {
+            var fileName = $"race-{Guid.NewGuid():N}.txt";
+
+            var attempts = await ConcurrentSaveRace.RunAsync(_service, fileName);
+
+            var winner = attempts.ShouldHaveSingleWinner(fileName, $"File {fileName} is not allowed to override.");
+            var stored = await _service.GetAsync(new BlobRequest(fileName) { Type = BlobTypes.File });
+            stored.ShouldNotBeNull();
+            stored.Data.ToArray().SequenceEqual(winner.Payload)
+                .ShouldBeTrue("stored object must hold exactly the winner's payload");
+        }
+    }
+
+    [Fact]
     public async Task SaveAsyncThrowsIfExistsAndNoOverwrite()
     {
         var fileName = $"exists-{Guid.NewGuid()}.txt";
