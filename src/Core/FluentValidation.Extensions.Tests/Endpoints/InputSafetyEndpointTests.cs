@@ -122,4 +122,165 @@ public class InputSafetyEndpointTests
         error.Code.ShouldBe("customer.name-required");
         error.Field.ShouldBe("Name");
     }
+
+    // ---- DRK-2719 §5: wider SQL-statement check, on by default, in the request guard ----
+
+    private const string SqlStatement = "SELECT Name FROM dto.Accounts";
+
+    // @new
+    [Fact]
+    public async Task AMarkedOrderRequestWithNoSettingRefusesSqlStatementText() =>
+        await ShouldBeRefusedAsync(
+            await PostOrderAsync(new CreateOrderRequest { CustomerName = "Lan", Reference = "SELECT * FROM dto.Accounts" }),
+            "input.sql-pattern",
+            "Reference");
+
+    // @new — "second line item" = Items[1]
+    [Fact]
+    public async Task TheDefaultCheckReachesNestedTextFields() =>
+        await ShouldBeRefusedAsync(
+            await PostOrderAsync(new CreateOrderRequest
+            {
+                CustomerName = "Lan",
+                Items = [new() { Note = "first" }, new() { Note = "DROP TABLE Customers" }]
+            }),
+            "input.sql-pattern",
+            "Items[1].Note");
+
+    // @existing
+    [Fact]
+    public async Task ARequestTypeWithTheSqlCheckOffStillAcceptsSqlStatementText()
+    {
+        await using var host = await InputSafetyTestHost.StartAsync();
+
+        var response = await host.Client.PostAsJsonAsync(
+            "/api/tickets/import", new ImportTicketRequest { Body = SqlStatement });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+    }
+
+    // @existing
+    [Fact]
+    public async Task TheScriptMarkupCheckStillRunsWhenTheSqlCheckIsOff()
+    {
+        await using var host = await InputSafetyTestHost.StartAsync();
+
+        var response = await host.Client.PostAsJsonAsync(
+            "/api/tickets/import", new ImportTicketRequest { Body = "<script>alert(1)</script>" });
+
+        await ShouldBeRefusedAsync(response, "input.script-markup", "Body");
+    }
+
+    // @new — Scenario Outline: The guard refuses the new SQL statements
+    [Theory]
+    [InlineData("SELECT Name FROM dto.Accounts")]
+    [InlineData("select id, name from users")]
+    [InlineData("Please select one from the list")]
+    [InlineData("UPDATE dto.Accounts SET Balance = 0")]
+    [InlineData("Update profile set to private")]
+    [InlineData("ALTER TABLE Accounts ADD Note int")]
+    [InlineData("CREATE TABLE T (Id int)")]
+    [InlineData("MERGE INTO Accounts")]
+    [InlineData("EXEC sp_who")]
+    [InlineData("execute xp_cmdshell 'dir'")]
+    [InlineData("EXEC dbo.DoWork")]
+    [InlineData("EXECUTE dbo.DoWork")]
+    public async Task TheGuardRefusesTheNewSqlStatements(string text) =>
+        await ShouldBeRefusedAsync(
+            await PostOrderAsync(new CreateOrderRequest { CustomerName = "Lan", Reference = text }),
+            "input.sql-pattern",
+            "Reference");
+
+    // @existing — Scenario Outline: The guard lets ordinary text pass
+    [Theory]
+    [InlineData("select")]
+    [InlineData("Please update my address")]
+    [InlineData("Exec team meeting")]
+    [InlineData("Execute the plan")]
+    [InlineData("Selected items from stock")]
+    [InlineData("Executive summary")]
+    public async Task TheGuardLetsOrdinaryTextPass(string text) =>
+        (await PostOrderAsync(new CreateOrderRequest { CustomerName = "Lan", Reference = text }))
+            .StatusCode.ShouldBe(HttpStatusCode.Created);
+
+    // @existing — "a note of two lines" = Note with "\n"
+    [Fact]
+    public async Task SelectAndFromOnDifferentLinesPass() =>
+        (await PostOrderAsync(new CreateOrderRequest { CustomerName = "Lan", Note = "Please select a country.\nFrom: Lan" }))
+            .StatusCode.ShouldBe(HttpStatusCode.Created);
+
+    // @new
+    [Fact]
+    public async Task SelectStarAndFromOnDifferentLinesAreStillRefusedAsToday() =>
+        await ShouldBeRefusedAsync(
+            await PostOrderAsync(new CreateOrderRequest { CustomerName = "Lan", Note = "SELECT *\nFROM Accounts" }),
+            "input.sql-pattern",
+            "Note");
+
+    // @new — Scenario Outline: The guard still refuses today's SQL patterns
+    [Theory]
+    [InlineData("1 UNION ALL SELECT password")]
+    [InlineData("1 UNION SELECT name")]
+    [InlineData("DROP DATABASE Sales")]
+    [InlineData("TRUNCATE TABLE Orders")]
+    [InlineData("DELETE FROM Orders")]
+    [InlineData("INSERT INTO Orders VALUES(1)")]
+    [InlineData("' OR '1'='1")]
+    [InlineData("x'; --")]
+    [InlineData("x' --")]
+    public async Task TheGuardStillRefusesTodaysSqlPatterns(string text) =>
+        await ShouldBeRefusedAsync(
+            await PostOrderAsync(new CreateOrderRequest { CustomerName = "Lan", Reference = text }),
+            "input.sql-pattern",
+            "Reference");
+
+    // @new
+    [Fact]
+    public async Task TheRefusalMessageNeverRepeatsTheRefusedValue()
+    {
+        var error = await ShouldBeRefusedAsync(
+            await PostOrderAsync(new CreateOrderRequest { CustomerName = "Lan", Reference = "UPDATE dto.Accounts SET Balance = 0" }),
+            "input.sql-pattern",
+            "Reference");
+
+        error.Message.ShouldBe("The value must not contain an SQL-injection pattern.");
+        error.Message!.ShouldNotContain("dto.Accounts");
+    }
+
+    // @existing
+    [Fact]
+    public async Task AnExemptFieldIsStillSkippedByTheDefaultCheck() =>
+        (await PostOrderAsync(new CreateOrderRequest { CustomerName = "Lan", RichText = SqlStatement }))
+            .StatusCode.ShouldBe(HttpStatusCode.Created);
+
+    // @existing
+    [Fact]
+    public async Task ARequestTypeWithoutTheGuardIsNotChecked()
+    {
+        await using var host = await InputSafetyTestHost.StartAsync();
+
+        var response = await host.Client.PostAsJsonAsync(
+            "/api/customers/lookup", new LookupCustomerRequest { Name = SqlStatement });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    // "treasury-ops sends the order": one POST to /api/orders on a fresh host.
+    private static async Task<HttpResponseMessage> PostOrderAsync(CreateOrderRequest order)
+    {
+        await using var host = await InputSafetyTestHost.StartAsync();
+        var response = await host.Client.PostAsJsonAsync("/api/orders", order);
+        await response.Content.LoadIntoBufferAsync();
+        return response;
+    }
+
+    // "the request is refused with code …": 400 with exactly one error, that code, on that field path.
+    private static async Task<ErrorEntry> ShouldBeRefusedAsync(HttpResponseMessage response, string code, string field)
+    {
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var error = (await InputSafetyTestHost.ReadErrorsAsync(response)).ShouldHaveSingleItem();
+        error.Code.ShouldBe(code);
+        error.Field.ShouldBe(field);
+        return error;
+    }
 }

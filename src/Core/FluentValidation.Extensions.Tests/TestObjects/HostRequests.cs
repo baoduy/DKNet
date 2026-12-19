@@ -37,6 +37,11 @@ public sealed class CreateOrderRequest
 
     public string? Reference { get; set; }
 
+    public string? Note { get; set; }
+
+    [InputSafetyExempt]
+    public string? RichText { get; set; }
+
     public List<GuardedOrderItem>? Items { get; set; }
 }
 
@@ -51,4 +56,17 @@ public sealed class CreateOrderRequestValidator : AbstractValidator<CreateOrderR
 public sealed class UnvalidatedOrderRequest
 {
     public string? Reference { get; set; }
+}
+
+/// <summary>"import ticket", marked for the guard with the SQL check turned off.</summary>
+[InputSafetyGuard(CheckSqlPatterns = false)]
+public sealed class ImportTicketRequest
+{
+    public string? Body { get; set; }
+}
+
+/// <summary>"lookup customer", not marked for the guard.</summary>
+public sealed class LookupCustomerRequest
+{
+    public string? Name { get; set; }
 }

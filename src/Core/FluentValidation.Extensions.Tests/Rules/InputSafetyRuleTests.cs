@@ -43,6 +43,16 @@ public class InputSafetyRuleTests
     public void TheNoSqlInjectionPatternsRule(string value, string? expectedCode) =>
         RuleProbe.Check(r => r.NoSqlInjectionPatterns(), value).ShouldHaveOutcome(value, expectedCode);
 
+    // DRK-2719 Scenario Outline: The per-field SQL rule uses the same wider list
+    [Theory]
+    [InlineData("SELECT Name FROM dto.Accounts", "input.sql-pattern")]
+    [InlineData("UPDATE dto.Accounts SET Balance = 0", "input.sql-pattern")]
+    [InlineData("EXEC sp_who", "input.sql-pattern")]
+    [InlineData("DROP TABLE Customers", "input.sql-pattern")]
+    [InlineData("Exec team meeting", null)]
+    public void ThePerFieldSqlRuleUsesTheSameWiderList(string value, string? expectedCode) =>
+        RuleProbe.Check(r => r.NoSqlInjectionPatterns(), value).ShouldHaveOutcome(value, expectedCode);
+
     // Scenario Outline: The No-unsafe-characters rule
     [Theory]
     [InlineData("Hoàng Văn Đức", null)]

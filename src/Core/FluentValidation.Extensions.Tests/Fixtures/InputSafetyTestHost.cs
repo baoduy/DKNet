@@ -38,6 +38,8 @@ public sealed class InputSafetyTestHost : IAsyncDisposable
         api.MapPost("/customers", (CreateCustomerRequest _) => TypedResults.Created("/api/customers/1"));
         api.MapPost("/orders", (CreateOrderRequest _) => TypedResults.Created("/api/orders/1"));
         api.MapPost("/orders/unvalidated", (UnvalidatedOrderRequest _) => TypedResults.Created("/api/orders/1"));
+        api.MapPost("/tickets/import", (ImportTicketRequest _) => TypedResults.Created("/api/tickets/1"));
+        api.MapPost("/customers/lookup", (LookupCustomerRequest _) => TypedResults.Ok());
 
         await app.StartAsync();
         return new InputSafetyTestHost { _app = app, Client = app.GetTestClient() };
