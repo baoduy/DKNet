@@ -52,11 +52,11 @@ public class InputSafetyGuardTests
         GuardProbe.Validate(order).ShouldHaveOutcome(null, null);
     }
 
-    // Scenario Outline: The SQL check in the guard is off unless turned on
+    // Scenario Outline: The SQL check in the guard (DRK-2719: on by default, no setting needed)
     [Fact]
-    public void TheSqlCheckInTheGuardIsOffUnlessTurnedOn_Off_Accepted() =>
+    public void TheSqlCheckInTheGuardIsOnByDefault_NoSetting_RefusedSqlPattern() =>
         GuardProbe.Validate(new GuardedOrder { Reference = "DROP TABLE Customers" })
-            .ShouldHaveOutcome("DROP TABLE Customers", null);
+            .ShouldHaveOutcome("DROP TABLE Customers", "input.sql-pattern", "Reference");
 
     [Fact]
     public void TheSqlCheckInTheGuardIsOffUnlessTurnedOn_On_RefusedSqlPattern() =>

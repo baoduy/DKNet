@@ -64,16 +64,25 @@ internal static class InputSafetyDetectors
         + @"|<[a-z](?:""[^""]*""|'[^']*'|[^>""'])*?(?<=[\s/""'])on[a-z]+\s*=";
 
     // Keyword pairs only (a single word never matches), a quote followed by an always-true comparison
-    // (both sides equal), or a quote followed by ';' or '--'.
+    // (both sides equal), or a quote followed by ';' or '--'. SqlStatementPattern below extends this list.
     private const string SqlPattern =
         @"\bunion\s+(?:all\s+)?select\b|\bselect\s*\*\s*from\b|\bdrop\s+(?:table|database)\b|\btruncate\s+table\b"
         + @"|\bdelete\s+from\b|\binsert\s+into\b|'\s*or\s+'?(\w+)'?\s*=\s*'?\1(?!\w)|'\s*(?:;|--)";
+
+    // SELECT … FROM on one line, UPDATE <name> SET, ALTER/CREATE TABLE, MERGE INTO, and EXEC/EXECUTE of an sp_/xp_
+    // or dot-qualified name. A <name> is a letter or '_', then word characters, optionally dot-qualified. It runs on
+    // the linear-time engine: on the backtracking one, SELECT … FROM rescans the rest of the line from every SELECT.
+    private const string SqlStatementPattern =
+        @"\bselect\b[^\r\n]*\bfrom\b|\bupdate\s+[\p{L}_]\w*(?:\.[\p{L}_]\w*)*\s+set\b"
+        + @"|\b(?:alter|create)\s+table\b|\bmerge\s+into\b|\bexec(?:ute)?\s+(?:[sx]p_|[\p{L}_]\w*\.[\p{L}_])";
 
     /// <summary>Returns <see langword="true" /> when <paramref name="value" /> holds script markup.</summary>
     internal static bool HasScriptMarkup(string value, TimeSpan timeout) => Matches(value, ScriptPattern, timeout);
 
     /// <summary>Returns <see langword="true" /> when <paramref name="value" /> holds an SQL-injection pattern.</summary>
-    internal static bool HasSqlPattern(string value, TimeSpan timeout) => Matches(value, SqlPattern, timeout);
+    internal static bool HasSqlPattern(string value, TimeSpan timeout) =>
+        Matches(value, SqlPattern, timeout)
+        || Matches(value, SqlStatementPattern, timeout, RegexOptions.NonBacktracking);
 
     /// <summary>
     ///     Returns <see langword="true" /> when <paramref name="value" /> holds a control character other than tab,
@@ -99,12 +108,12 @@ internal static class InputSafetyDetectors
         || c is >= '\u202A' and <= '\u202E' // bidi embedding and override
         || c is >= '\u2066' and <= '\u2069'; // bidi isolate
 
-    private static bool Matches(string value, string pattern, TimeSpan timeout)
+    private static bool Matches(string value, string pattern, TimeSpan timeout, RegexOptions engine = RegexOptions.None)
     {
         try
         {
             // The static overload reuses the parsed regex from the framework's regex cache.
-            return Regex.IsMatch(value, pattern, Options, timeout);
+            return Regex.IsMatch(value, pattern, Options | engine, timeout);
         }
         catch (RegexMatchTimeoutException)
         {
