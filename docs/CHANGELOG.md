@@ -108,6 +108,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registrations keep behaving exactly as before.
 
 ### Changed
+- **Breaking (behaviour):** `DKNet.FluentValidation.Extensions` now runs the SQL-injection check on every request type
+  marked `[InputSafetyGuard]`: `InputSafetyGuardAttribute.CheckSqlPatterns` defaults to `true` instead of `false`. The
+  SQL list, used by the guard and by the per-field `NoSqlInjectionPatterns` rule alike, also refuses `SELECT` followed
+  by `FROM` on the same line, `UPDATE <name> SET` (the name may be dot-qualified, such as `dto.Accounts`),
+  `ALTER TABLE`, `CREATE TABLE`, `MERGE INTO`, and `EXEC`/`EXECUTE` followed by an `sp_`/`xp_` or dot-qualified name
+  (`dbo.DoWork`). Keywords still match as whole words, ignoring case, so `Selected items from stock`,
+  `Executive summary` and `Exec team meeting` pass, while `Please select one from the list` and
+  `Update profile set to private` are now refused. Every pattern refused before is still refused, with the same
+  `input.sql-pattern` code and message. To keep the previous behaviour on a type, mark it
+  `[InputSafetyGuard(CheckSqlPatterns = false)]`; the script-markup check still runs there.
 - **Breaking (behaviour):** `DKNet.EfCore.Extensions` `SaveChangesWithConcurrencyHandlingAsync` no longer reports
   success for a write it dropped. When the concurrency handler keeps answering `RetrySaveChanges` and the retries
   exceed `IEfCoreExceptionHandler.MaxRetryCount` (default `3`), the method now rethrows the last
