@@ -123,6 +123,7 @@ Sorted by the problem you have, not by namespace. Follow the link for the full A
 | Separate commands from queries and stop calling `SaveChangesAsync` in handlers | [DKNet.SlimBus.Extensions](./DKNet.SlimBus.Extensions/auto-save-dbcontext.md) — auto-save |
 | Generate CRUD requests, handlers, and endpoints from an attributed entity member | [DKNet.SlimBus.Generators](./DKNet.SlimBus.Generators/index.md) |
 | Map minimal-API endpoint groups by convention and turn a `Result` into `ProblemDetails` | [DKNet.AspCore.Extensions](DKNet.AspCore.Extensions/index.md) |
+| Refuse script markup and SQL-injection text in API requests with stable error codes | [DKNet.FluentValidation.Extensions](DKNet.FluentValidation.Extensions/index.md) |
 | Make a `POST`/`PUT`/`PATCH` safe for a client to retry | [DKNet.AspCore.Idempotency](DKNet.AspCore.Idempotency/index.md) on its own for local development, plus one store package for deployed traffic |
 | Run a batch of jobs once per host start, in a hosted `BackgroundService` alongside traffic | [DKNet.AspCore.Tasks](DKNet.AspCore.Tasks/index.md) |
 | Store files without binding the application to one cloud | [DKNet.Svc.BlobStorage.Abstractions](./DKNet.Svc.BlobStorage.Abstractions/index.md) plus one adapter |
@@ -135,7 +136,7 @@ Sorted by the problem you have, not by namespace. Follow the link for the full A
 
 ## Package index
 
-28 packages are published to NuGet. One more, `Aspire.Hosting.ServiceBus`, is source-only in this repository
+29 packages are published to NuGet. One more, `Aspire.Hosting.ServiceBus`, is source-only in this repository
 (`<IsPackable>false</IsPackable>`) and documented anyway — it is an Aspire shared project you reference from an
 AppHost directly. `DKNet.EfCore.Repos` and `DKNet.EfCore.Repos.Abstractions`, the older generic-repository
 packages, were removed outright; see [Migrating-Repos-To-Specifications](./EfCore/Migrating-Repos-To-Specifications.md)
@@ -182,6 +183,7 @@ Application-level services with no dependency on the EF Core packages.
 Start-up orchestration, minimal-API glue, and idempotency for web and API workloads.
 
 - [DKNet.AspCore.Extensions](DKNet.AspCore.Extensions/index.md) — host-populated request members, discovered and versioned endpoint groups, verb-to-command mappers, generic list/read/delete endpoints, and `FluentResults`-to-`IResult` conversion
+- [DKNet.FluentValidation.Extensions](DKNet.FluentValidation.Extensions/index.md) — seven FluentValidation input-safety rules and an opt-in `[InputSafetyGuard]` that checks every string in a request for script markup and SQL-injection patterns, with stable `input.*` error codes
 - [DKNet.AspCore.Tasks](DKNet.AspCore.Tasks/index.md) — implement `IBackgroundTask`, register it, and one `BackgroundService` runs every registered task once when the host starts
 - [DKNet.AspCore.Idempotency](DKNet.AspCore.Idempotency/index.md) — an `IEndpointFilter` that recognises a client-supplied idempotency key, blocks the same operation from running twice, and replays or rejects the retry
 - [DKNet.AspCore.Idempotency.MsSqlStore](DKNet.AspCore.Idempotency.MsSqlStore/index.md) — SQL Server-backed key store

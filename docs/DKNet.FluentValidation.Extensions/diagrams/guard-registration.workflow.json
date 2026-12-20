@@ -1,0 +1,179 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "How AddInputSafetyGuard swaps in the guard",
+    "output": ".task-validation/DKNet.FluentValidation.Extensions/guard-registration.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/baoduy/DKNet.git",
+      "revision": "01f9ab46a1326478d55679b593d5bd77b577b912"
+    },
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "Package operations"
+        },
+        "external": {
+          "label": "Host and result"
+        },
+        "security": {
+          "label": "Check or refusal"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "main",
+      "label": "Registration"
+    },
+    {
+      "id": "skip",
+      "label": "Left alone",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "n0",
+    "n1",
+    "n2",
+    "n3"
+  ],
+  "nodes": [
+    {
+      "id": "n0",
+      "lane": "main",
+      "col": 0,
+      "type": "external",
+      "label": "AddValidatorsFrom\u2026",
+      "sublabel": "Host validators registered",
+      "width": 170,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
+          "line": 18,
+          "end_line": 21
+        }
+      ]
+    },
+    {
+      "id": "n1",
+      "lane": "main",
+      "col": 1,
+      "type": "backend",
+      "label": "Find marked types",
+      "sublabel": "[InputSafetyGuard] on the class",
+      "width": 170,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
+          "line": 34,
+          "end_line": 37
+        }
+      ]
+    },
+    {
+      "id": "n2",
+      "lane": "main",
+      "col": 2,
+      "type": "backend",
+      "label": "Remove IValidator<T>",
+      "sublabel": "Non-keyed registrations kept aside",
+      "width": 180,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
+          "line": 40,
+          "end_line": 43
+        }
+      ]
+    },
+    {
+      "id": "n3",
+      "lane": "main",
+      "col": 3,
+      "type": "security",
+      "label": "Add scoped guard",
+      "sublabel": "Wraps the removed validators",
+      "width": 170,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
+          "line": 45,
+          "end_line": 52
+        }
+      ]
+    },
+    {
+      "id": "s1",
+      "lane": "skip",
+      "col": 1,
+      "type": "external",
+      "label": "Unmarked type",
+      "sublabel": "Registrations untouched",
+      "width": 170,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
+          "line": 37,
+          "end_line": 37
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "lane": "skip",
+      "col": 3,
+      "type": "security",
+      "label": "Validator added later",
+      "sublabel": "Replaces the guard",
+      "width": 170,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
+          "line": 18,
+          "end_line": 21
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "n0",
+      "to": "n1",
+      "label": "then",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e1",
+      "from": "n1",
+      "to": "n2",
+      "label": "marked",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e2",
+      "from": "n2",
+      "to": "n3",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e3",
+      "from": "n1",
+      "to": "s1",
+      "label": "not marked",
+      "variant": "dashed",
+      "role": "branch"
+    },
+    {
+      "id": "e4",
+      "from": "n3",
+      "to": "s2",
+      "label": "wrong order",
+      "variant": "security",
+      "role": "error"
+    }
+  ]
+}

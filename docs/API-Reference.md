@@ -49,6 +49,7 @@ Looking for a package by the problem you have rather than by name? Use the
 ## 🌐 ASP.NET Core Utilities
 
 - [DKNet.AspCore.Extensions](DKNet.AspCore.Extensions/index.md) — host-populated request members, discovered and versioned endpoint groups, generic list/read/delete endpoints, `FluentResults`-to-`IResult` conversion
+- [DKNet.FluentValidation.Extensions](DKNet.FluentValidation.Extensions/index.md) — input-safety FluentValidation rules and the `[InputSafetyGuard]` request guard, with stable `input.*` error codes
 - [DKNet.AspCore.Tasks](DKNet.AspCore.Tasks/index.md) — `IBackgroundTask` implementations run once at host start-up
 - [DKNet.AspCore.Idempotency](DKNet.AspCore.Idempotency/index.md) — endpoint filter that blocks a duplicate write and replays or rejects the retry
 - [DKNet.AspCore.Idempotency.MsSqlStore](DKNet.AspCore.Idempotency.MsSqlStore/index.md) — SQL Server key store

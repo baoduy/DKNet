@@ -1,0 +1,272 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Input-safety rules and request guard inside the consumer host",
+    "output": ".task-validation/DKNet.FluentValidation.Extensions/components.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/baoduy/DKNet.git",
+      "revision": "01f9ab46a1326478d55679b593d5bd77b577b912"
+    },
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "Package operations"
+        },
+        "external": {
+          "label": "Host and result"
+        },
+        "security": {
+          "label": "Check or refusal"
+        }
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "host",
+      "type": "external",
+      "label": "Host service collection",
+      "sublabel": "AddValidatorsFrom\u2026 then the guard",
+      "pos": [
+        30,
+        40
+      ],
+      "size": [
+        230,
+        76
+      ],
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
+          "line": 18,
+          "end_line": 21
+        }
+      ]
+    },
+    {
+      "id": "reg",
+      "type": "backend",
+      "label": "AddInputSafetyGuard",
+      "sublabel": "Scans assemblies for marked types",
+      "pos": [
+        360,
+        40
+      ],
+      "size": [
+        230,
+        76
+      ],
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
+          "line": 30,
+          "end_line": 56
+        }
+      ]
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "label": "InputSafetyGuardValidator<T>",
+      "sublabel": "Scoped IValidator<T> per marked type",
+      "pos": [
+        690,
+        40
+      ],
+      "size": [
+        250,
+        76
+      ],
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardValidator.cs",
+          "line": 17,
+          "end_line": 43
+        }
+      ]
+    },
+    {
+      "id": "inner",
+      "type": "backend",
+      "label": "Host validators for T",
+      "sublabel": "Included, run after the walk",
+      "pos": [
+        1040,
+        40
+      ],
+      "size": [
+        230,
+        76
+      ],
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardValidator.cs",
+          "line": 24,
+          "end_line": 29
+        }
+      ]
+    },
+    {
+      "id": "walker",
+      "type": "backend",
+      "label": "InputSafetyGuardWalker",
+      "sublabel": "Every string, 16 levels deep",
+      "pos": [
+        690,
+        250
+      ],
+      "size": [
+        250,
+        76
+      ],
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardWalker.cs",
+          "line": 23,
+          "end_line": 36
+        }
+      ]
+    },
+    {
+      "id": "detectors",
+      "type": "security",
+      "label": "InputSafetyDetectors",
+      "sublabel": "Regex checks, 100 ms, fail closed",
+      "pos": [
+        360,
+        250
+      ],
+      "size": [
+        230,
+        76
+      ],
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyDetectors.cs",
+          "line": 11,
+          "end_line": 123
+        }
+      ]
+    },
+    {
+      "id": "rules",
+      "type": "backend",
+      "label": "InputSafetyRuleExtensions",
+      "sublabel": "7 field rules for RuleFor(\u2026)",
+      "pos": [
+        30,
+        250
+      ],
+      "size": [
+        230,
+        76
+      ],
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyRuleExtensions.cs",
+          "line": 14,
+          "end_line": 98
+        }
+      ]
+    },
+    {
+      "id": "errors",
+      "type": "external",
+      "label": "AddErrorResponses",
+      "sublabel": "DKNet.AspCore.Extensions 400 body",
+      "pos": [
+        1040,
+        250
+      ],
+      "size": [
+        230,
+        76
+      ],
+      "sources": [
+        {
+          "path": "src/AspNet/DKNet.AspCore.Extensions/Responses/ErrorResponseValidationResultFactory.cs",
+          "line": 29,
+          "end_line": 37
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "DKNet.FluentValidation.Extensions",
+      "wraps": [
+        "reg",
+        "guard",
+        "walker",
+        "detectors",
+        "rules"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c-reg",
+      "from": "host",
+      "to": "reg",
+      "label": "registers"
+    },
+    {
+      "id": "c-replace",
+      "from": "reg",
+      "to": "guard",
+      "label": "replaces"
+    },
+    {
+      "id": "c-include",
+      "from": "guard",
+      "to": "inner",
+      "label": "includes"
+    },
+    {
+      "id": "c-walk",
+      "from": "guard",
+      "to": "walker",
+      "label": "PreValidate walk"
+    },
+    {
+      "id": "c-check",
+      "from": "walker",
+      "to": "detectors",
+      "label": "checks"
+    },
+    {
+      "id": "c-rules",
+      "from": "rules",
+      "to": "detectors",
+      "label": "checks"
+    },
+    {
+      "id": "c-errors",
+      "from": "walker",
+      "to": "errors",
+      "label": "failures",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Lifetimes",
+      "items": [
+        "The guard is registered scoped for every marked type",
+        "Host validators are rebuilt from their descriptors in the guard's scope"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Refusal",
+      "items": [
+        "Every failure carries a stable input.* code",
+        "No message repeats the refused value"
+      ]
+    }
+  ]
+}

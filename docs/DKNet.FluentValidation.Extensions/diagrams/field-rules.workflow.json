@@ -1,0 +1,186 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "How one field rule decides",
+    "output": ".task-validation/DKNet.FluentValidation.Extensions/field-rules.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/baoduy/DKNet.git",
+      "revision": "01f9ab46a1326478d55679b593d5bd77b577b912"
+    },
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "Package operations"
+        },
+        "external": {
+          "label": "Host and result"
+        },
+        "security": {
+          "label": "Check or refusal"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "main",
+      "label": "Field rule"
+    },
+    {
+      "id": "refuse",
+      "label": "Refusal",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "n0",
+    "n1",
+    "n2",
+    "n3"
+  ],
+  "nodes": [
+    {
+      "id": "n0",
+      "lane": "main",
+      "col": 0,
+      "type": "external",
+      "label": "RuleFor(x => x.Field)",
+      "sublabel": "One of the 7 rules",
+      "width": 170,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyRuleExtensions.cs",
+          "line": 20,
+          "end_line": 69
+        }
+      ]
+    },
+    {
+      "id": "n1",
+      "lane": "main",
+      "col": 1,
+      "type": "backend",
+      "label": "Empty or null?",
+      "sublabel": "Yes: the rule passes",
+      "width": 160,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyRuleExtensions.cs",
+          "line": 92,
+          "end_line": 98
+        }
+      ]
+    },
+    {
+      "id": "n2",
+      "lane": "main",
+      "col": 2,
+      "type": "security",
+      "label": "InputSafetyDetectors",
+      "sublabel": "Regex, list or character check",
+      "width": 170,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyDetectors.cs",
+          "line": 80,
+          "end_line": 104
+        }
+      ]
+    },
+    {
+      "id": "n3",
+      "lane": "main",
+      "col": 3,
+      "type": "external",
+      "label": "Value accepted",
+      "sublabel": "No failure added",
+      "width": 160,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyRuleExtensions.cs",
+          "line": 96,
+          "end_line": 96
+        }
+      ]
+    },
+    {
+      "id": "r1",
+      "lane": "refuse",
+      "col": 2,
+      "type": "security",
+      "label": "Regex timed out",
+      "sublabel": "Past 100 ms counts as a match",
+      "width": 170,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyDetectors.cs",
+          "line": 111,
+          "end_line": 122
+        }
+      ]
+    },
+    {
+      "id": "r2",
+      "lane": "refuse",
+      "col": 3,
+      "type": "security",
+      "label": "Rule failure",
+      "sublabel": "input.* code, fixed message",
+      "width": 160,
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyRuleExtensions.cs",
+          "line": 96,
+          "end_line": 98
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": "n0",
+      "to": "n1",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e1",
+      "from": "n1",
+      "to": "n2",
+      "label": "has a value",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e2",
+      "from": "n2",
+      "to": "n3",
+      "label": "passes",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e3",
+      "from": "n2",
+      "to": "r1",
+      "label": "slow input",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e4",
+      "from": "r1",
+      "to": "r2",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e5",
+      "from": "n2",
+      "to": "r2",
+      "label": "refused",
+      "variant": "security",
+      "role": "error"
+    }
+  ]
+}
