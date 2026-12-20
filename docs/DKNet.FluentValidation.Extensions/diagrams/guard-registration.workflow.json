@@ -52,8 +52,8 @@
       "sources": [
         {
           "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
-          "line": 18,
-          "end_line": 21
+          "line": 23,
+          "end_line": 26
         }
       ]
     },
@@ -132,8 +132,8 @@
       "sources": [
         {
           "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
-          "line": 18,
-          "end_line": 21
+          "line": 23,
+          "end_line": 26
         }
       ]
     }

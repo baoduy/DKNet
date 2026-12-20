@@ -588,9 +588,9 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
             <path d="M 235 463 L 269 463" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
             <text x="278" y="466" class="t-muted" font-size="10" font-weight="500">Input check</text>
           </g>
-          <g data-legend-semantic-kind="dashed" data-legend-x="355" data-legend-baseline="466" data-legend-width="98">
+          <g data-legend-semantic-kind="dashed" data-legend-x="355" data-legend-baseline="466" data-legend-width="108">
             <path d="M 355 463 L 389 463" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-            <text x="398" y="466" class="t-muted" font-size="10" font-weight="500">async trace</text>
+            <text x="398" y="466" class="t-muted" font-size="10" font-weight="500">Valid request</text>
           </g>
         </g>
       </svg>

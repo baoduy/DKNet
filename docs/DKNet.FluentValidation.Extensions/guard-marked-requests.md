@@ -60,7 +60,8 @@ What the walk does on each validation is drawn in the package's [How it works](i
 - Every public, readable instance property with a public getter (indexers excluded), the nested objects, lists and
   arrays under it, dictionary keys and values, `Uri` values (as their original text), and `JsonNode`/`JsonElement`
   values, walked as JSON.
-- `null`, numbers, dates, enums and other value types are skipped. An object reached twice is walked once.
+- `null`, numbers, dates, enums and other value types are skipped. An object shared by two members is walked
+  once; an object that refers back to itself (a cycle) is followed until the depth limit below refuses it.
 - Each string is checked for script markup, and for SQL-injection patterns unless the type sets
   `CheckSqlPatterns = false`. The checks are the same ones the [field rules](check-fields-with-rules.md)
   `NoScriptMarkup()` and `NoSqlInjectionPatterns()` run, with the same codes and messages.

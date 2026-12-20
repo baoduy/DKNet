@@ -19,6 +19,9 @@
         },
         "return": {
           "label": "Result"
+        },
+        "dashed": {
+          "label": "Valid request"
         }
       }
     },

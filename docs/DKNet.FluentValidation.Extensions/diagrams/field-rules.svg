@@ -446,9 +446,7 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
         <path data-edge-from="n0" data-edge-to="n1" data-edge-key="0" data-edge-id="e0" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="218,119;246,119" d="M 218 119 L 246 119" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="n1" data-edge-to="n2" data-edge-label="has a value" data-edge-key="1" data-edge-id="e1" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="406,119;476.79999999999995,119" d="M 406 119 L 476.79999999999995 119" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="n2" data-edge-to="n3" data-edge-label="passes" data-edge-key="2" data-edge-id="e2" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="646.8,119;693.5999999999999,119" d="M 646.8 119 L 693.5999999999999 119" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="n2" data-edge-to="r1" data-edge-label="slow input" data-edge-key="3" data-edge-id="e3" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="561.8,145;561.8,166;662.8,166;662.8,243;646.8,243" d="M 561.8 145 L 561.8 166 L 662.8 166 L 662.8 243 L 646.8 243" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="r1" data-edge-to="r2" data-edge-key="4" data-edge-id="e4" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="561.8,269;561.8,285;773.5999999999999,285;773.5999999999999,269" d="M 561.8 269 L 561.8 285 L 773.5999999999999 285 L 773.5999999999999 269" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="n2" data-edge-to="r2" data-edge-label="refused" data-edge-key="5" data-edge-id="e5" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="561.8,93;561.8,36;869.5999999999999,36;869.5999999999999,243;853.5999999999999,243" d="M 561.8 93 L 561.8 36 L 869.5999999999999 36 L 869.5999999999999 243 L 853.5999999999999 243" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="n2" data-edge-to="r2" data-edge-label="refused, or regex past 100 ms" data-edge-key="3" data-edge-id="e5" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="561.8,145;561.8,217" d="M 561.8 145 L 561.8 217" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
 
         <!-- Nodes -->
         <g id="node-n0" data-node-id="n0" data-node-label="RuleFor(x =&gt; x.Field)" tabindex="0" role="button" aria-label="Focus RuleFor(x =&gt; x.Field), One of the 7 rules, Field rule" aria-pressed="false" data-node-kind="external" data-node-sublabel="One of the 7 rules" data-node-context="Field rule">
@@ -498,28 +496,16 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
           <text x="773.5999999999999" y="131" class="t-muted" font-size="8" text-anchor="middle">No failure added</text>
         </g>
 
-        <g id="node-r1" data-node-id="r1" data-node-label="Regex timed out" tabindex="0" role="button" aria-label="Focus Regex timed out, Past 100 ms counts as a match, Refusal" aria-pressed="false" data-node-kind="security" data-node-sublabel="Past 100 ms counts as a match" data-node-context="Refusal">
-          <title>Regex timed out · Past 100 ms counts as a match · Refusal</title>
+        <g id="node-r2" data-node-id="r2" data-node-label="Rule failure" tabindex="0" role="button" aria-label="Focus Rule failure, input.* code, fixed message, Refusal" aria-pressed="false" data-node-kind="security" data-node-sublabel="input.* code, fixed message" data-node-context="Refusal">
+          <title>Rule failure · input.* code, fixed message · Refusal</title>
           <rect x="476.79999999999995" y="217" width="170" height="52" rx="6" class="c-mask"/>
           <rect x="476.79999999999995" y="217" width="170" height="52" rx="6" class="c-security" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(482.79999999999995 223) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" x="555.3" y="238" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Regex timed out</text>
-          <text x="561.8" y="255" class="t-muted" font-size="8" text-anchor="middle">Past 100 ms counts as a match</text>
-        </g>
-
-        <g id="node-r2" data-node-id="r2" data-node-label="Rule failure" tabindex="0" role="button" aria-label="Focus Rule failure, input.* code, fixed message, Refusal" aria-pressed="false" data-node-kind="security" data-node-sublabel="input.* code, fixed message" data-node-context="Refusal">
-          <title>Rule failure · input.* code, fixed message · Refusal</title>
-          <rect x="693.5999999999999" y="217" width="160" height="52" rx="6" class="c-mask"/>
-          <rect x="693.5999999999999" y="217" width="160" height="52" rx="6" class="c-security" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(699.5999999999999 223) scale(0.6875)">
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
-          </g>
-          <text data-node-label="" x="771.9999999999999" y="238" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Rule failure</text>
-          <text x="773.5999999999999" y="255" class="t-muted" font-size="8" text-anchor="middle">input.* code, fixed message</text>
+          <text data-node-label="" x="561.8" y="238" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Rule failure</text>
+          <text x="561.8" y="255" class="t-muted" font-size="8" text-anchor="middle">input.* code, fixed message</text>
         </g>
 
         <!-- Edge labels -->
@@ -532,14 +518,9 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
           <rect x="650.8" y="99" width="38.8" height="14" rx="3" class="c-mask"/>
           <text x="670.1999999999999" y="109" class="t-edge-emphasis" font-size="8" text-anchor="middle">passes</text>
         </g>
-        <g data-edge-from="n2" data-edge-to="r1" data-edge-label="slow input" data-edge-key="3" data-edge-id="e3">
-          <rect x="583.3" y="146" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="612.3" y="156" class="t-edge-security" font-size="8" text-anchor="middle">slow input</text>
-        </g>
-
-        <g data-edge-from="n2" data-edge-to="r2" data-edge-label="refused" data-edge-key="5" data-edge-id="e5">
-          <rect x="693.9" y="16" width="43.6" height="14" rx="3" class="c-mask"/>
-          <text x="715.6999999999999" y="26" class="t-edge-security" font-size="8" text-anchor="middle">refused</text>
+        <g data-edge-from="n2" data-edge-to="r2" data-edge-label="refused, or regex past 100 ms" data-edge-key="3" data-edge-id="e5">
+          <rect x="487.19999999999993" y="171" width="149.2" height="14" rx="3" class="c-mask"/>
+          <text x="561.8" y="181" class="t-edge-security" font-size="8" text-anchor="middle">refused, or regex past 100 ms</text>
         </g>
 
         <!-- Legend -->

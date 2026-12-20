@@ -106,34 +106,23 @@
       ]
     },
     {
-      "id": "r1",
+      "id": "r2",
       "lane": "refuse",
       "col": 2,
       "type": "security",
-      "label": "Regex timed out",
-      "sublabel": "Past 100 ms counts as a match",
-      "width": 170,
-      "sources": [
-        {
-          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyDetectors.cs",
-          "line": 111,
-          "end_line": 122
-        }
-      ]
-    },
-    {
-      "id": "r2",
-      "lane": "refuse",
-      "col": 3,
-      "type": "security",
       "label": "Rule failure",
       "sublabel": "input.* code, fixed message",
-      "width": 160,
+      "width": 170,
       "sources": [
         {
           "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyRuleExtensions.cs",
           "line": 96,
           "end_line": 98
+        },
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyDetectors.cs",
+          "line": 111,
+          "end_line": 122
         }
       ]
     }
@@ -160,25 +149,10 @@
       "variant": "emphasis"
     },
     {
-      "id": "e3",
-      "from": "n2",
-      "to": "r1",
-      "label": "slow input",
-      "variant": "security",
-      "role": "error"
-    },
-    {
-      "id": "e4",
-      "from": "r1",
-      "to": "r2",
-      "variant": "security",
-      "role": "error"
-    },
-    {
       "id": "e5",
       "from": "n2",
       "to": "r2",
-      "label": "refused",
+      "label": "refused, or regex past 100 ms",
       "variant": "security",
       "role": "error"
     }

@@ -40,8 +40,8 @@
       "sources": [
         {
           "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardServiceCollectionExtensions.cs",
-          "line": 18,
-          "end_line": 21
+          "line": 23,
+          "end_line": 26
         }
       ]
     },
@@ -51,8 +51,8 @@
       "label": "AddInputSafetyGuard",
       "sublabel": "Scans assemblies for marked types",
       "pos": [
-        360,
-        40
+        30,
+        220
       ],
       "size": [
         230,
@@ -72,8 +72,8 @@
       "label": "InputSafetyGuardValidator<T>",
       "sublabel": "Scoped IValidator<T> per marked type",
       "pos": [
-        690,
-        40
+        360,
+        220
       ],
       "size": [
         250,
@@ -93,8 +93,8 @@
       "label": "Host validators for T",
       "sublabel": "Included, run after the walk",
       "pos": [
-        1040,
-        40
+        710,
+        220
       ],
       "size": [
         230,
@@ -114,8 +114,8 @@
       "label": "InputSafetyGuardWalker",
       "sublabel": "Every string, 16 levels deep",
       "pos": [
-        690,
-        250
+        360,
+        420
       ],
       "size": [
         250,
@@ -124,7 +124,7 @@
       "sources": [
         {
           "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardWalker.cs",
-          "line": 23,
+          "line": 18,
           "end_line": 36
         }
       ]
@@ -135,8 +135,8 @@
       "label": "InputSafetyDetectors",
       "sublabel": "Regex checks, 100 ms, fail closed",
       "pos": [
-        360,
-        250
+        30,
+        420
       ],
       "size": [
         230,
@@ -157,7 +157,7 @@
       "sublabel": "7 field rules for RuleFor(\u2026)",
       "pos": [
         30,
-        250
+        620
       ],
       "size": [
         230,
@@ -177,8 +177,8 @@
       "label": "AddErrorResponses",
       "sublabel": "DKNet.AspCore.Extensions 400 body",
       "pos": [
-        1040,
-        250
+        710,
+        420
       ],
       "size": [
         230,
