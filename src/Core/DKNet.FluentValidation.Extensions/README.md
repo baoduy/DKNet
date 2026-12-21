@@ -38,3 +38,36 @@ The guard checks every string in a marked type (nested objects, lists, arrays, d
 script markup, and for SQL-injection patterns when `CheckSqlPatterns` is on. Failures use FluentValidation's
 `PropertyName` paths (`Items[2].Note`, `Metadata[0].Key`) and come back together with the type's own validator
 failures. A request nested more than 16 levels deep is refused with `input.too-deep`.
+
+### Guard every command by rule
+
+One call can guard every command a rule selects, so a command nobody marked is still checked. This rule picks
+every SlimBus command:
+
+```csharp
+builder.Services.AddValidatorsFromAssemblyContaining<Program>();
+builder.Services.AddInputSafetyGuard(
+    t => typeof(Fluents.Requests.INoResponse).IsAssignableFrom(t)
+         || t.GetInterfaces().Any(i => i.IsGenericType
+                                       && i.GetGenericTypeDefinition() == typeof(Fluents.Requests.IWitResponse<>)),
+    new InputSafetyGuardOptions { CheckSqlPatterns = true }, // null uses the defaults: SQL check on
+    typeof(Program).Assembly);                               // after AddValidatorsFrom…
+```
+
+- The call guards every concrete type the rule selects. It never guards interfaces, abstract types or open
+  generic types.
+- It also guards every marked type in the assemblies. A marked type keeps its attribute's settings.
+- Each type is guarded once, whatever calls you make and however often.
+- When 2 calls select the same unmarked type, the SQL check runs if either call turns it on.
+- A validator registered between 2 guard calls joins the guard. Its failures come after the guard's.
+- A validator registered after the last guard call replaces the guard. So call the guard after your own
+  validators.
+- Keyed validators are never touched.
+
+To opt a selected command out, use one of 3 ways:
+
+1. Leave the type out of the rule. It gets no guard.
+2. Mark the type with `[InputSafetyGuard(CheckSqlPatterns = false)]`. Only the script check runs.
+3. Mark a free-text property with `[InputSafetyExempt]`. That property is skipped.
+
+A struct command can use ways 1 and 3 only. The guard attribute is for classes.
