@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How a refusal reaches the 400 problem response",
+    "output": ".task-validation/DKNet.FluentValidation.Extensions/refusal-response.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/baoduy/DKNet.git",
+      "revision": "01f9ab46a1326478d55679b593d5bd77b577b912"
+    },
+    "legend": {
+      "entries": {
+        "emphasis": {
+          "label": "Request"
+        },
+        "security": {
+          "label": "Input check"
+        },
+        "return": {
+          "label": "Result"
+        },
+        "dashed": {
+          "label": "Valid request"
+        }
+      }
+    },
+    "viewBox": [
+      1080,
+      520
+    ],
+    "column_fit": "spread"
+  },
+  "participants": [
+    {
+      "id": "client",
+      "type": "external",
+      "label": "API client",
+      "sublabel": "POST /api/orders"
+    },
+    {
+      "id": "filter",
+      "type": "backend",
+      "label": "Validation filter",
+      "sublabel": "SharpGrip endpoint filter",
+      "sources": [
+        {
+          "path": "src/AspNet/DKNet.AspCore.Extensions/Responses/ErrorResponseServiceCollectionExtensions.cs",
+          "line": 48,
+          "end_line": 49
+        }
+      ]
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "label": "Guard validator",
+      "sublabel": "walk + host rules",
+      "sources": [
+        {
+          "path": "src/Core/DKNet.FluentValidation.Extensions/InputSafetyGuardValidator.cs",
+          "line": 32,
+          "end_line": 42
+        }
+      ]
+    },
+    {
+      "id": "factory",
+      "type": "backend",
+      "label": "DKNet 400 factory",
+      "sublabel": "AddErrorResponses",
+      "sources": [
+        {
+          "path": "src/AspNet/DKNet.AspCore.Extensions/Responses/ErrorResponseValidationResultFactory.cs",
+          "line": 29,
+          "end_line": 37
+        }
+      ]
+    },
+    {
+      "id": "handler",
+      "type": "backend",
+      "label": "Endpoint handler",
+      "sublabel": "runs only when valid"
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 250,
+      "label": "Validate"
+    },
+    {
+      "from": 260,
+      "to": 400,
+      "label": "Refused or accepted"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "from": "client",
+      "to": "filter",
+      "y": 165,
+      "label": "JSON body",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m2",
+      "from": "filter",
+      "to": "guard",
+      "y": 195,
+      "label": "ValidateAsync(request)",
+      "variant": "security"
+    },
+    {
+      "id": "m3",
+      "from": "guard",
+      "to": "filter",
+      "y": 230,
+      "label": "ValidationResult",
+      "variant": "return"
+    },
+    {
+      "id": "m4",
+      "from": "filter",
+      "to": "factory",
+      "y": 275,
+      "label": "CreateResult (invalid)",
+      "variant": "security"
+    },
+    {
+      "id": "m5",
+      "from": "factory",
+      "to": "client",
+      "y": 310,
+      "label": "400 problem+json, errors[]",
+      "variant": "return"
+    },
+    {
+      "id": "m6",
+      "from": "filter",
+      "to": "handler",
+      "y": 355,
+      "label": "valid: call handler",
+      "variant": "dashed"
+    },
+    {
+      "id": "m7",
+      "from": "handler",
+      "to": "client",
+      "y": 385,
+      "label": "201 Created",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "filter",
+      "from": 165,
+      "to": 360,
+      "type": "backend"
+    },
+    {
+      "participant": "guard",
+      "from": 195,
+      "to": 235,
+      "type": "security"
+    },
+    {
+      "participant": "factory",
+      "from": 275,
+      "to": 315,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "errors[] item",
+      "items": [
+        "field: FluentValidation PropertyName, such as Items[1].Note",
+        "code: input.* error code",
+        "message: fixed text, never the refused value"
+      ]
+    }
+  ]
+}
