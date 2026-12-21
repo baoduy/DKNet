@@ -70,11 +70,11 @@ public static class InputSafetyGuardServiceCollectionExtensions
         Assembly[] assemblies)
     {
         // One distinct list: marked types (today's filter) with the attribute's setting, plus selected concrete
-        // unmarked types with the call's setting.
+        // unmarked types with the call's setting. Interfaces are abstract too.
         var guarded = assemblies.Distinct().SelectMany(a => a.GetTypes())
             .Where(t => !t.ContainsGenericParameters)
             .Select(t => (Type: t, Mark: t.GetCustomAttribute<InputSafetyGuardAttribute>(false)))
-            .Where(t => t.Mark is not null || (!t.Type.IsAbstract && !t.Type.IsInterface && selector(t.Type)));
+            .Where(t => t.Mark is not null || (!t.Type.IsAbstract && selector(t.Type)));
         foreach (var (requestType, mark) in guarded)
         {
             var serviceType = typeof(IValidator<>).MakeGenericType(requestType);
