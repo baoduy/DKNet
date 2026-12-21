@@ -55,6 +55,24 @@ public static class InputSafetyGuardServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>
+    ///     Registers the input-safety guard for every concrete type in <paramref name="assemblies" /> that
+    ///     <paramref name="selector" /> selects, with the settings of <paramref name="options" />, and for every type
+    ///     there marked with <see cref="InputSafetyGuardAttribute" />, with the attribute's settings.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="selector">The rule that selects the types to guard.</param>
+    /// <param name="options">The settings for selected unmarked types; <see langword="null" /> uses the defaults.</param>
+    /// <param name="assemblies">The assemblies to scan.</param>
+    /// <returns>The same <see cref="IServiceCollection" />, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="selector" /> is <see langword="null" />.</exception>
+    public static IServiceCollection AddInputSafetyGuard(
+        this IServiceCollection services,
+        Func<Type, bool> selector,
+        InputSafetyGuardOptions? options,
+        params Assembly[] assemblies) =>
+        throw new NotImplementedException();
+
     // The package builds against the DI abstractions FluentValidation brings (2.1), which predate keyed services;
     // the host runs a newer one, where reading a keyed descriptor's implementation throws. Keyed registrations are
     // not the type's validator, so they stay as they are.
