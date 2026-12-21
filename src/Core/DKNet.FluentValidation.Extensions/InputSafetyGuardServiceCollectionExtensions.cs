@@ -10,55 +10,41 @@ using Microsoft.Extensions.DependencyInjection;
 namespace DKNet.FluentValidation.Extensions;
 
 /// <summary>
-///     Registers the input-safety guard for request types marked with <see cref="InputSafetyGuardAttribute" />.
+///     Registers the input-safety guard for request types marked with <see cref="InputSafetyGuardAttribute" />, or
+///     selected by a host rule.
 /// </summary>
+/// <remarks>
+///     <para>
+///         Each type is guarded once, whatever mix of calls the host makes and however often. A later call keeps the
+///         earlier guard's validators and adds the validators registered since, after the guard's own check.
+///     </para>
+///     <para>
+///         Call it after the host's <c>AddValidatorsFrom…</c> calls: a validator registered for a guarded type after
+///         the last call replaces the guard instead of joining it. Keyed validators are never touched.
+///     </para>
+/// </remarks>
 public static class InputSafetyGuardServiceCollectionExtensions
 {
     /// <summary>
     ///     Registers the input-safety guard for every type in <paramref name="assemblies" /> marked with
-    ///     <see cref="InputSafetyGuardAttribute" />: the guard replaces the type's <see cref="IValidator{T}" />
-    ///     registrations and runs them after its own check, so both sets of failures come back in one result.
-    ///     Unmarked types are not touched.
+    ///     <see cref="InputSafetyGuardAttribute" />, with the attribute's settings: the guard replaces the type's
+    ///     <see cref="IValidator{T}" /> registrations and runs them after its own check, so both sets of failures
+    ///     come back in one result. Unmarked types are not touched.
     /// </summary>
-    /// <remarks>
-    ///     Call it once, after the host's <c>AddValidatorsFrom…</c> calls: a validator registered for a marked type
-    ///     after this call replaces the guard instead of joining it.
-    /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="assemblies">The assemblies to scan for marked types.</param>
     /// <returns>The same <see cref="IServiceCollection" />, for chaining.</returns>
     public static IServiceCollection AddInputSafetyGuard(this IServiceCollection services, params Assembly[] assemblies)
     {
         ArgumentNullException.ThrowIfNull(services);
-
-        var marked = assemblies.SelectMany(a => a.GetTypes())
-            .Where(t => !t.ContainsGenericParameters)
-            .Select(t => (Type: t, Mark: t.GetCustomAttribute<InputSafetyGuardAttribute>(false)))
-            .Where(t => t.Mark is not null);
-        foreach (var (requestType, mark) in marked)
-        {
-            var serviceType = typeof(IValidator<>).MakeGenericType(requestType);
-            var inners = services.Where(d => d.ServiceType == serviceType && !IsKeyed(d)).ToList();
-            foreach (var inner in inners)
-                services.Remove(inner);
-
-            var guardType = typeof(InputSafetyGuardValidator<>).MakeGenericType(requestType);
-            services.AddScoped(serviceType, provider =>
-            {
-                var validators = Array.CreateInstance(serviceType, inners.Count);
-                for (var i = 0; i < inners.Count; i++)
-                    validators.SetValue(Create(provider, inners[i]), i);
-                return Activator.CreateInstance(guardType, validators, mark!.CheckSqlPatterns)!;
-            });
-        }
-
-        return services;
+        return services.AddGuards(_ => false, new InputSafetyGuardOptions(), assemblies);
     }
 
     /// <summary>
     ///     Registers the input-safety guard for every concrete type in <paramref name="assemblies" /> that
     ///     <paramref name="selector" /> selects, with the settings of <paramref name="options" />, and for every type
-    ///     there marked with <see cref="InputSafetyGuardAttribute" />, with the attribute's settings.
+    ///     there marked with <see cref="InputSafetyGuardAttribute" />, with the attribute's settings. Interfaces,
+    ///     abstract types and open generic types are never selected.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="selector">The rule that selects the types to guard.</param>
@@ -70,8 +56,45 @@ public static class InputSafetyGuardServiceCollectionExtensions
         this IServiceCollection services,
         Func<Type, bool> selector,
         InputSafetyGuardOptions? options,
-        params Assembly[] assemblies) =>
-        throw new NotImplementedException();
+        params Assembly[] assemblies)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(selector);
+        return services.AddGuards(selector, options ?? new InputSafetyGuardOptions(), assemblies);
+    }
+
+    private static IServiceCollection AddGuards(
+        this IServiceCollection services,
+        Func<Type, bool> selector,
+        InputSafetyGuardOptions options,
+        Assembly[] assemblies)
+    {
+        // One distinct list: marked types (today's filter) with the attribute's setting, plus selected concrete
+        // unmarked types with the call's setting.
+        var guarded = assemblies.Distinct().SelectMany(a => a.GetTypes())
+            .Where(t => !t.ContainsGenericParameters)
+            .Select(t => (Type: t, Mark: t.GetCustomAttribute<InputSafetyGuardAttribute>(false)))
+            .Where(t => t.Mark is not null || (!t.Type.IsAbstract && !t.Type.IsInterface && selector(t.Type)));
+        foreach (var (requestType, mark) in guarded)
+        {
+            var serviceType = typeof(IValidator<>).MakeGenericType(requestType);
+            var registered = services.Where(d => d.ServiceType == serviceType && !IsKeyed(d)).ToList();
+            var earlier = registered.Select(d => d.ImplementationFactory?.Target).OfType<Guard>().ToList();
+
+            // The earlier guards' validators first, then every validator registered since; never a guard itself.
+            var inners = earlier.SelectMany(g => g.Inners)
+                .Concat(registered.Where(d => d.ImplementationFactory?.Target is not Guard))
+                .ToList();
+            var checkSql = mark?.CheckSqlPatterns ?? (options.CheckSqlPatterns || earlier.Any(g => g.CheckSql));
+            foreach (var descriptor in registered)
+                services.Remove(descriptor);
+
+            var guard = new Guard(serviceType, requestType, inners, checkSql);
+            services.Add(new ServiceDescriptor(serviceType, guard.Create, ServiceLifetime.Scoped));
+        }
+
+        return services;
+    }
 
     // The package builds against the DI abstractions FluentValidation brings (2.1), which predate keyed services;
     // the host runs a newer one, where reading a keyed descriptor's implementation throws. Keyed registrations are
@@ -85,4 +108,24 @@ public static class InputSafetyGuardServiceCollectionExtensions
         descriptor.ImplementationInstance
         ?? descriptor.ImplementationFactory?.Invoke(provider)
         ?? ActivatorUtilities.CreateInstance(provider, descriptor.ImplementationType!);
+
+    /// <summary>
+    ///     One registered guard. Its descriptor's factory is <see cref="Create(IServiceProvider)" />, so a later call
+    ///     finds the guard through the factory's target and merges into it instead of wrapping it.
+    /// </summary>
+    private sealed class Guard(Type serviceType, Type requestType, List<ServiceDescriptor> inners, bool checkSql)
+    {
+        public List<ServiceDescriptor> Inners { get; } = inners;
+
+        public bool CheckSql { get; } = checkSql;
+
+        public object Create(IServiceProvider provider)
+        {
+            var validators = Array.CreateInstance(serviceType, Inners.Count);
+            for (var i = 0; i < Inners.Count; i++)
+                validators.SetValue(InputSafetyGuardServiceCollectionExtensions.Create(provider, Inners[i]), i);
+            return Activator.CreateInstance(
+                typeof(InputSafetyGuardValidator<>).MakeGenericType(requestType), validators, CheckSql)!;
+        }
+    }
 }
