@@ -8,7 +8,7 @@ using DKNet.EfCore.Specifications.Dynamics;
 namespace EfCore.Specifications.Tests.Dynamics;
 
 /// <summary>
-///     Verifies that the typed <c>DynamicAnd</c>/<c>DynamicOr</c> path binds filter values as SQL
+///     Verifies that the typed and the raw-expression <c>DynamicAnd</c>/<c>DynamicOr</c> paths bind filter values as SQL
 ///     parameters rather than inlining them as literals, so a list endpoint reuses one query plan
 ///     across every distinct filter value instead of producing one plan per value.
 /// </summary>
@@ -129,6 +129,152 @@ public class DynamicPredicateParameterizationTests(TestDbFixture fixture) : ICla
 
         // Assert
         viaDynamic.ShouldBe(viaTyped, ignoreOrder: true);
+    }
+
+    #endregion
+
+    #region Raw-expression overloads (DRK-2918)
+
+    private string CommandTextOf(Expression<Func<Product, bool>> predicate) =>
+        CommandTextOnly(_context.Products.AsExpandable().Where(predicate).ToQueryString());
+
+    private Task<List<int>> IdsOf(Expression<Func<Product, bool>> predicate, bool expand = false) =>
+        (expand ? _context.Products.AsExpandable() : _context.Products)
+        .Where(predicate).Select(p => p.Id).ToListAsync();
+
+    /// <summary>
+    ///     The raw <c>DynamicAnd(expression, values)</c> overload on <see cref="ExpressionStarter{T}" /> binds its
+    ///     <c>@0</c> value as a parameter: two values give byte-identical command text without the value's digits.
+    /// </summary>
+    [Fact]
+    public void RawDynamicAnd_OnExpressionStarter_DifferentValues_ProduceIdenticalCommandText()
+    {
+        // Act
+        var sql1 = CommandTextOf(PredicateBuilder.New<Product>(p => p.IsActive).DynamicAnd("Price > @0", 100m));
+        var sql2 = CommandTextOf(PredicateBuilder.New<Product>(p => p.IsActive).DynamicAnd("Price > @0", 250m));
+
+        // Assert
+        sql1.ShouldBe(sql2);
+        sql1.ShouldNotContain("100");
+    }
+
+    /// <summary>The raw <c>DynamicOr</c> overload on <see cref="ExpressionStarter{T}" /> binds its value as a parameter.</summary>
+    [Fact]
+    public void RawDynamicOr_OnExpressionStarter_DifferentValues_ProduceIdenticalCommandText()
+    {
+        // Act
+        var sql1 = CommandTextOf(PredicateBuilder.New<Product>(p => p.IsActive).DynamicOr("Price > @0", 100m));
+        var sql2 = CommandTextOf(PredicateBuilder.New<Product>(p => p.IsActive).DynamicOr("Price > @0", 250m));
+
+        // Assert
+        sql1.ShouldBe(sql2);
+        sql1.ShouldNotContain("100");
+    }
+
+    /// <summary>The raw <c>DynamicAnd</c> overload on <see cref="Expression{TDelegate}" /> binds its value as a parameter.</summary>
+    [Fact]
+    public void RawDynamicAnd_OnExpressionFunc_DifferentValues_ProduceIdenticalCommandText()
+    {
+        // Arrange
+        Expression<Func<Product, bool>> baseExpr = p => p.IsActive;
+
+        // Act
+        var sql1 = CommandTextOf(baseExpr.DynamicAnd("Price > @0", 100m));
+        var sql2 = CommandTextOf(baseExpr.DynamicAnd("Price > @0", 250m));
+
+        // Assert
+        sql1.ShouldBe(sql2);
+        sql1.ShouldNotContain("100");
+    }
+
+    /// <summary>The raw <c>DynamicOr</c> overload on <see cref="Expression{TDelegate}" /> binds its value as a parameter.</summary>
+    [Fact]
+    public void RawDynamicOr_OnExpressionFunc_DifferentValues_ProduceIdenticalCommandText()
+    {
+        // Arrange
+        Expression<Func<Product, bool>> baseExpr = p => p.IsActive;
+
+        // Act
+        var sql1 = CommandTextOf(baseExpr.DynamicOr("Price > @0", 100m));
+        var sql2 = CommandTextOf(baseExpr.DynamicOr("Price > @0", 250m));
+
+        // Assert
+        sql1.ShouldBe(sql2);
+        sql1.ShouldNotContain("100");
+    }
+
+    /// <summary>A string <c>@0</c> (brief §6a D2) is bound as a parameter too, not inlined as a quoted literal.</summary>
+    [Fact]
+    public void RawDynamicAnd_StringValue_DifferentValues_ProduceIdenticalCommandText()
+    {
+        // Act
+        var sql1 = CommandTextOf(PredicateBuilder.New<Product>(true).DynamicAnd("Name.Contains(@0)", "widget"));
+        var sql2 = CommandTextOf(PredicateBuilder.New<Product>(true).DynamicAnd("Name.Contains(@0)", "gadget"));
+
+        // Assert
+        sql1.ShouldBe(sql2);
+        sql1.ShouldNotContain("widget");
+    }
+
+    /// <summary>Rows from a raw numeric <c>@0</c> match the hand-written predicate (rule R3).</summary>
+    [Fact]
+    public async Task RawDynamicAnd_NumericValue_ReturnsSameRowsAsTypedPredicate()
+    {
+        // Act
+        var viaRaw = await IdsOf(PredicateBuilder.New<Product>(true).DynamicAnd("Price > @0", 100m), expand: true);
+        var viaTyped = await IdsOf(p => p.Price > 100m);
+
+        // Assert
+        viaTyped.ShouldNotBeEmpty();
+        viaRaw.ShouldBe(viaTyped, ignoreOrder: true);
+    }
+
+    /// <summary>Rows from a raw string <c>@0</c> match the hand-written predicate (brief §6a D2, rule R3).</summary>
+    [Fact]
+    public async Task RawDynamicAnd_StringValue_ReturnsSameRowsAsTypedPredicate()
+    {
+        // Arrange — a fragment of a seeded name, so the filter matches at least one row
+        var fragment = (await _context.Products.OrderBy(p => p.Id).Select(p => p.Name).FirstAsync())[..3];
+
+        // Act
+        var viaRaw = await IdsOf(PredicateBuilder.New<Product>(true).DynamicAnd("Name.Contains(@0)", fragment),
+            expand: true);
+        var viaTyped = await IdsOf(p => p.Name.Contains(fragment));
+
+        // Assert
+        viaTyped.ShouldNotBeEmpty();
+        viaRaw.ShouldBe(viaTyped, ignoreOrder: true);
+    }
+
+    /// <summary>
+    ///     A literal written into the expression text itself, with no <c>@N</c>, still translates and returns the
+    ///     same rows (brief §6a D3).
+    /// </summary>
+    [Fact]
+    public async Task RawDynamicAnd_LiteralInExpressionText_ReturnsSameRowsAsTypedPredicate()
+    {
+        // Act
+        var viaRaw = await IdsOf(PredicateBuilder.New<Product>(true).DynamicAnd("Price > 100 && Name != \"x\""),
+            expand: true);
+        var viaTyped = await IdsOf(p => p.Price > 100m && p.Name != "x");
+
+        // Assert
+        viaTyped.ShouldNotBeEmpty();
+        viaRaw.ShouldBe(viaTyped, ignoreOrder: true);
+    }
+
+    /// <summary>A <see langword="null" /> <c>@0</c> still translates and returns the same rows (brief §6a D4).</summary>
+    [Fact]
+    public async Task RawDynamicAnd_NullValue_ReturnsSameRowsAsTypedPredicate()
+    {
+        // Act
+        var viaRaw = await IdsOf(PredicateBuilder.New<Product>(true).DynamicAnd("Name != @0", new object?[] { null }),
+            expand: true);
+        var viaTyped = await IdsOf(p => p.Name != null);
+
+        // Assert
+        viaTyped.ShouldNotBeEmpty();
+        viaRaw.ShouldBe(viaTyped, ignoreOrder: true);
     }
 
     #endregion
