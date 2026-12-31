@@ -20,7 +20,8 @@ public static class DynamicPredicateExtensions
     #region Constants
 
     /// <summary>
-    ///     Parsing configuration for the typed <c>(property, Ops, value)</c> path.
+    ///     Parsing configuration for both the typed <c>(property, Ops, value)</c> path and the raw-expression
+    ///     <c>DynamicAnd(expression, values)</c>/<c>DynamicOr(expression, values)</c> path.
     ///     <see cref="ParsingConfig.UseParameterizedNamesInDynamicQuery" /> is required: the default
     ///     configuration renders each filter value as a <see cref="ConstantExpression" />, which EF Core
     ///     inlines into the SQL as a literal. Every distinct filter value then yields distinct command
@@ -159,7 +160,7 @@ public static class DynamicPredicateExtensions
     private static Expression<Func<T, bool>> ParseDynamicExpression<T>(string expression, object?[] values)
     {
         DynamicPredicateBuilderExtensions.ValidateExpression(expression);
-        return DynamicExpressionParser.ParseLambda<T, bool>(ParsingConfig.Default, false, expression, values);
+        return DynamicExpressionParser.ParseLambda<T, bool>(ParameterizedConfig, false, expression, values);
     }
 
     #endregion
