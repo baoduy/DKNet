@@ -39,11 +39,7 @@ public sealed class HookInstanceStateArchitectureTests
     ///     Today's offenders as <c>{FullTypeName}.{field}</c>. Only ever remove entries (fix tracked in DRK-2640);
     ///     never add one to make a new hook pass.
     /// </summary>
-    private static readonly HashSet<string> KnownViolations =
-    [
-        "DKNet.EfCore.AuditLogs.Internals.EfCoreAuditHook._cache",
-        "DKNet.EfCore.Events.Internals.EventHook._declaredEvents"
-    ];
+    private static readonly HashSet<string> KnownViolations = [];
 
     /// <summary>Generic definitions of the mutable collections that can carry state from one save to the next.</summary>
     private static readonly HashSet<Type> MutableCollections =
