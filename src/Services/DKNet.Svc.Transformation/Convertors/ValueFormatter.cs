@@ -16,8 +16,10 @@ public class ValueFormatter : IValueFormatter
     #region Properties
 
     /// <summary>
+    ///     Format for <see cref="DateTime" /> and <see cref="DateTimeOffset" /> values; defaults to
+    ///     <c>dd/MM/yyyy HH.mm.ss</c>, a 24-hour clock (14:30 renders as <c>14.30.00</c>).
     /// </summary>
-    public virtual string DateFormat { get; set; } = "dd/MM/yyyy hh.mm.ss";
+    public virtual string DateFormat { get; set; } = "dd/MM/yyyy HH.mm.ss";
 
     /// <summary>
     /// </summary>
