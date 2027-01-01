@@ -20,5 +20,9 @@
         <InternalsVisibleTo Include="EfCore.AuditLogs.Tests"/>
         <InternalsVisibleTo Include="DKNet.EfCore.DataAuthorization"/>
     </ItemGroup>
+    <ItemGroup>
+        <!-- Shared with the other publishing hook's package so both track nested saves identically. -->
+        <Compile Include="..\Shared\NestedSaveTracker.cs" Link="Shared\NestedSaveTracker.cs"/>
+    </ItemGroup>
 
 </Project>
