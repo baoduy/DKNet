@@ -167,7 +167,6 @@ dotnet ef migrations add MyChange \
 
 - `services.AddIdempotentKey<IdempotencyPostgresStore>(...)` written directly in application code — does not compile; `IdempotencyPostgresStore` is `internal`. Use `AddIdempotencyWithNpgsqlStore(...)` instead.
 - `IdempotencyNpgsqlOptions` / any Postgres-specific options class — does **not exist**. All configuration goes through the shared `DKNet.AspCore.Idempotency.IdempotencyOptions` via the `config` delegate.
-- `options.FailOpen = false` — **does not exist** on `IdempotencyOptions`. (It appears in this package's own shipped XML `<example>` doc comment for `AddIdempotencyWithNpgsqlStore` — a stale example baked into the source itself.)
 - Calling `AddIdempotencyNpgsqlStore(...)` expecting it to also register the key store — it only registers the `DbContext` + factory + migration hosted service; use `AddIdempotencyWithNpgsqlStore` for the full wire-up.
 - Hand-writing an `IdempotencyDbContext` migration or calling `dbContext.Database.EnsureCreated()` — migrations ship with the package and are applied automatically; don't bypass them with `EnsureCreated`, which does not use the migrations history table this package relies on.
 - Assuming a `MigrationsHistoryTable` named `__EFMigrationsHistory` — it is `migrate.IdempotencyDbContext` (schema `migrate`), separate from the app's own migrations history, by design.
