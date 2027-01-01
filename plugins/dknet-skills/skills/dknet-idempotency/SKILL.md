@@ -264,20 +264,6 @@ Per protected request, in order:
 - Assuming `ConflictHandling` defaults to replaying the cached response — the default is `ConflictResponse` (`409`), not `CachedResult`.
 - Calling `MarkKeyAsProcessedAsync` yourself to "pre-warm" a key — it's meant to be called exactly once by the filter, from the caller that won the reservation.
 
-`options.FailOpen = false` looks plausible enough that it is worth showing why it fails — it appears verbatim inside this repo's own shipped XML `<example>` doc comments for `AddIdempotencyWithMsSqlStore`/`AddIdempotencyWithNpgsqlStore`, but `IdempotencyOptions` has no such member:
-
-```csharp
-// no-compile
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddIdempotencyWithMsSqlStore(
-    builder.Configuration.GetConnectionString("IdempotencyDb")!,
-    options =>
-    {
-        options.Expiration = TimeSpan.FromHours(48);
-        options.FailOpen = false; // IdempotencyOptions has no FailOpen member — CS1061
-    });
-```
-
 The plain (non-`With`) overload has no `config` parameter — that belongs only to the `With` overload:
 
 ```csharp

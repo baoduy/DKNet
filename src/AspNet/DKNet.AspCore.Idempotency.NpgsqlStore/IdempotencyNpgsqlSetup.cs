@@ -69,7 +69,6 @@ public static class IdempotencyNpgsqlSetup
     ///         options =>
     ///         {
     ///             options.Expiration = TimeSpan.FromHours(48);
-    ///             options.FailOpen = false;
     ///         });
     ///     </code>
     /// </example>

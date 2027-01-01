@@ -198,7 +198,6 @@ No analyzer `DiagnosticDescriptor`s exist in this package.
 
 - **Does not exist**: an `IdempotencyMsSqlOptions` / `SqlServerIdempotencyOptions` type. Everything is configured through the core `IdempotencyOptions` via the `config` delegate on `AddIdempotencyWithMsSqlStore`.
 - **Does not exist**: `services.AddIdempotencyMsSqlStore(connectionString, config)` — that overload takes only `(services, connectionString)`; the `config` parameter belongs to `AddIdempotencyWithMsSqlStore`.
-- `options.FailOpen = false` — **does not exist** on `IdempotencyOptions`. (It appears in this package's own shipped XML `<example>` doc comment for `AddIdempotencyWithMsSqlStore` — a stale example baked into the source itself. Copying it verbatim is a compile error.)
 - Do not call `new IdempotencySqlServerStore(...)` or reference `DKNet.AspCore.Idempotency.MsSqlStore.Store.IdempotencySqlServerStore` from application code — it is `internal`.
 - Do not hand-write a `DbContext` migration for `IdempotencyDbContext` in your own application assembly — migrations ship inside this package's own assembly; adding your own would target the wrong migrations-history table (`[migrate].[IdempotencyDbContext]` is provider-owned).
 - Do not call `Database.MigrateAsync()` on the request path yourself expecting to skip the startup hosted service — migration already runs automatically; a manual call would either be redundant or race with the hosted service on first boot.
