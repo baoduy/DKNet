@@ -870,7 +870,11 @@ public sealed class DtoGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Determines if a property is a collection type (array or generic collection).
+    /// Determines if a property is a collection type: an array, or a generic collection whose unbound
+    /// definition is <c>IEnumerable&lt;T&gt;</c>, <c>IList&lt;T&gt;</c>, <c>ICollection&lt;T&gt;</c>,
+    /// <c>IReadOnlyList&lt;T&gt;</c>, <c>IReadOnlyCollection&lt;T&gt;</c>, <c>List&lt;T&gt;</c> or
+    /// <c>HashSet&lt;T&gt;</c> — exactly the types an emitted <c>= [];</c> compiles for.
+    /// <c>ISet&lt;T&gt;</c>/<c>IReadOnlySet&lt;T&gt;</c> are not collection-expression targets and are not matched.
     /// </summary>
     /// <param name="property">The property symbol.</param>
     /// <returns>True if the property is a collection.</returns>
@@ -882,22 +886,16 @@ public sealed class DtoGenerator : IIncrementalGenerator
         if (property.Type is not INamedTypeSymbol namedType)
             return false;
 
-        var fullyQualifiedName = namedType.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var definition = namedType.OriginalDefinition;
 
-        return IsKnownCollectionInterface(fullyQualifiedName);
-    }
-
-    /// <summary>
-    /// Determines if a fully qualified name is a known collection interface.
-    /// </summary>
-    /// <param name="fullyQualifiedName">The fully qualified type name.</param>
-    /// <returns>True if the type is a known collection interface.</returns>
-    private static bool IsKnownCollectionInterface(string fullyQualifiedName)
-    {
-        return fullyQualifiedName.StartsWith("global::System.Collections.Generic.List<") ||
-               fullyQualifiedName.StartsWith("global::System.Collections.Generic.IList<") ||
-               fullyQualifiedName.StartsWith("global::System.Collections.Generic.ICollection<") ||
-               fullyQualifiedName.StartsWith("global::System.Collections.Generic.IEnumerable<");
+        return definition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T
+                   or SpecialType.System_Collections_Generic_IList_T
+                   or SpecialType.System_Collections_Generic_ICollection_T
+                   or SpecialType.System_Collections_Generic_IReadOnlyList_T
+                   or SpecialType.System_Collections_Generic_IReadOnlyCollection_T ||
+               // List<T> and HashSet<T> have no SpecialType: match the unbound definition's full name exactly
+               definition.ToDisplayString() is "System.Collections.Generic.List<T>"
+                   or "System.Collections.Generic.HashSet<T>";
     }
 
     /// <summary>

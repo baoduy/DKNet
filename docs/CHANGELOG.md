@@ -108,6 +108,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registrations keep behaving exactly as before.
 
 ### Changed
+- **Breaking (behaviour):** `DKNet.EfCore.DtoGenerator` now treats `IReadOnlyCollection<T>`, `IReadOnlyList<T>` and
+  `HashSet<T>` as collections, exactly like `List<T>`, `IList<T>`, `ICollection<T>` and `IEnumerable<T>`. Under the
+  default `IgnoreComplexType = true`, a navigation of one of those shapes (for example
+  `IReadOnlyCollection<OrderLine> Lines` over an entity) is now left out of every generated `[GenerateDto]` DTO, as
+  documented, and is always left out of `[RaisesEvent]` payload records. Before, it was emitted as
+  `= null!;` and leaked child entities into API responses and published events. Code that reads such a property
+  on a generated type now fails with `CS1061`; to keep it, name it in `Include = [nameof(Order.Lines)]` or set
+  `IgnoreComplexType = false` on that DTO. A kept non-nullable collection of those shapes (such as
+  `IReadOnlyList<string> Tags`) now gets `= [];` instead of `= null!;`. `ISet<T>` and `IReadOnlySet<T>` are
+  unchanged. See [DKNet.EfCore.DtoGenerator](DKNet.EfCore.DtoGenerator/index.md).
 - **Breaking (behaviour):** `DKNet.FluentValidation.Extensions` now runs the SQL-injection check on every request type
   marked `[InputSafetyGuard]`: `InputSafetyGuardAttribute.CheckSqlPatterns` defaults to `true` instead of `false`. The
   SQL list, used by the guard and by the per-field `NoSqlInjectionPatterns` rule alike, also refuses `SELECT` followed
