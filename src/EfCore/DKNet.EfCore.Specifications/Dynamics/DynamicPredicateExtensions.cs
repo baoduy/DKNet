@@ -20,8 +20,7 @@ public static class DynamicPredicateExtensions
     #region Constants
 
     /// <summary>
-    ///     Parsing configuration for both the typed <c>(property, Ops, value)</c> path and the raw-expression
-    ///     <c>DynamicAnd(expression, values)</c>/<c>DynamicOr(expression, values)</c> path.
+    ///     Parsing configuration for the typed <c>(property, Ops, value)</c> path.
     ///     <see cref="ParsingConfig.UseParameterizedNamesInDynamicQuery" /> is required: the default
     ///     configuration renders each filter value as a <see cref="ConstantExpression" />, which EF Core
     ///     inlines into the SQL as a literal. Every distinct filter value then yields distinct command
@@ -151,8 +150,15 @@ public static class DynamicPredicateExtensions
     }
 
     /// <summary>
-    ///     Validates and parses a raw dynamic LINQ expression string into a typed lambda.
+    ///     Validates and parses a raw dynamic LINQ expression string into a typed lambda whose values are bound
+    ///     as SQL parameters.
     /// </summary>
+    /// <remarks>
+    ///     Parses with <see cref="ParsingConfig.Default" />, not <see cref="ParameterizedConfig" />: that config
+    ///     wraps values before Dynamic LINQ promotes them, so <c>"Price &gt; 100.5"</c> against a
+    ///     <see langword="decimal" /> member would fail to parse. <see cref="ConstantParameterizer" /> binds the
+    ///     values after parsing instead.
+    /// </remarks>
     /// <typeparam name="T">Entity type.</typeparam>
     /// <param name="expression">Dynamic LINQ expression.</param>
     /// <param name="values">Expression parameter values.</param>
@@ -160,7 +166,8 @@ public static class DynamicPredicateExtensions
     private static Expression<Func<T, bool>> ParseDynamicExpression<T>(string expression, object?[] values)
     {
         DynamicPredicateBuilderExtensions.ValidateExpression(expression);
-        return DynamicExpressionParser.ParseLambda<T, bool>(ParameterizedConfig, false, expression, values);
+        return ConstantParameterizer.Parameterize(
+            DynamicExpressionParser.ParseLambda<T, bool>(ParsingConfig.Default, false, expression, values));
     }
 
     #endregion

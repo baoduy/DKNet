@@ -277,5 +277,64 @@ public class DynamicPredicateParameterizationTests(TestDbFixture fixture) : ICla
         viaRaw.ShouldBe(viaTyped, ignoreOrder: true);
     }
 
+    /// <summary>
+    ///     A fractional literal in the text is a <see langword="double" /> that Dynamic LINQ promotes to the
+    ///     <see langword="decimal" /> member; the promotion must survive parameterization (brief §6a D6).
+    /// </summary>
+    [Fact]
+    public async Task RawDynamicAnd_FractionalLiteralInExpressionText_ReturnsSameRowsAsTypedPredicate()
+    {
+        // Act
+        var viaRaw = await IdsOf(PredicateBuilder.New<Product>(true).DynamicAnd("Price > 100.5"), expand: true);
+        var viaTyped = await IdsOf(p => p.Price > 100.5m);
+
+        // Assert
+        viaTyped.ShouldNotBeEmpty();
+        viaRaw.ShouldBe(viaTyped, ignoreOrder: true);
+    }
+
+    /// <summary>A fractional literal inside an OR with a string literal keeps its promotion (brief §6a D6).</summary>
+    [Fact]
+    public async Task RawDynamicAnd_FractionalLiteralInOrExpression_ReturnsSameRowsAsTypedPredicate()
+    {
+        // Act
+        var viaRaw = await IdsOf(PredicateBuilder.New<Product>(true).DynamicAnd("Name == \"x\" || Price < 500.5"),
+            expand: true);
+        var viaTyped = await IdsOf(p => p.Name == "x" || p.Price < 500.5m);
+
+        // Assert
+        viaTyped.ShouldNotBeEmpty();
+        viaRaw.ShouldBe(viaTyped, ignoreOrder: true);
+    }
+
+    /// <summary>
+    ///     A <see langword="double" /> <c>@0</c> compared with a <see langword="decimal" /> member returns the same
+    ///     rows as the typed predicate (brief §6a D6).
+    /// </summary>
+    [Fact]
+    public async Task RawDynamicAnd_DoubleValue_ReturnsSameRowsAsTypedPredicate()
+    {
+        // Act
+        var viaRaw = await IdsOf(PredicateBuilder.New<Product>(true).DynamicAnd("Price > @0", 100.5d), expand: true);
+        var viaTyped = await IdsOf(p => p.Price > 100.5m);
+
+        // Assert
+        viaTyped.ShouldNotBeEmpty();
+        viaRaw.ShouldBe(viaTyped, ignoreOrder: true);
+    }
+
+    /// <summary>A promoted <see langword="double" /> <c>@0</c> is still bound as a parameter (brief §6a D6).</summary>
+    [Fact]
+    public void RawDynamicAnd_DoubleValue_DifferentValues_ProduceIdenticalCommandText()
+    {
+        // Act
+        var sql1 = CommandTextOf(PredicateBuilder.New<Product>(true).DynamicAnd("Price > @0", 100.5d));
+        var sql2 = CommandTextOf(PredicateBuilder.New<Product>(true).DynamicAnd("Price > @0", 250.5d));
+
+        // Assert
+        sql1.ShouldBe(sql2);
+        sql1.ShouldNotContain("100.5");
+    }
+
     #endregion
 }
