@@ -172,12 +172,12 @@ public class HookScopeResolutionTests : IAsyncLifetime
                 .Options);
 
         var hookContext = new DKNet.EfCore.Hooks.Internals.HookContext(scope.ServiceProvider, db);
-        hookContext.Dispose();
-        hookContext.Dispose();
+        Should.NotThrow(() => hookContext.Dispose());
+        Should.NotThrow(() => hookContext.Dispose());
 
         var hookContext2 = new DKNet.EfCore.Hooks.Internals.HookContext(scope.ServiceProvider, db);
-        await hookContext2.DisposeAsync();
-        await hookContext2.DisposeAsync();
+        await Should.NotThrowAsync(async () => await hookContext2.DisposeAsync());
+        await Should.NotThrowAsync(async () => await hookContext2.DisposeAsync());
     }
 
     [Fact]
