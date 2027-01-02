@@ -870,7 +870,11 @@ public sealed class DtoGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Determines if a property is a collection type (array or generic collection).
+    /// Determines if a property is a collection type: an array, or a generic collection whose unbound
+    /// definition is <c>IEnumerable&lt;T&gt;</c>, <c>IList&lt;T&gt;</c>, <c>ICollection&lt;T&gt;</c>,
+    /// <c>IReadOnlyList&lt;T&gt;</c>, <c>IReadOnlyCollection&lt;T&gt;</c>, <c>List&lt;T&gt;</c> or
+    /// <c>HashSet&lt;T&gt;</c> — exactly the types an emitted <c>= [];</c> compiles for.
+    /// <c>ISet&lt;T&gt;</c>/<c>IReadOnlySet&lt;T&gt;</c> are not collection-expression targets and are not matched.
     /// </summary>
     /// <param name="property">The property symbol.</param>
     /// <returns>True if the property is a collection.</returns>
@@ -882,22 +886,16 @@ public sealed class DtoGenerator : IIncrementalGenerator
         if (property.Type is not INamedTypeSymbol namedType)
             return false;
 
-        var fullyQualifiedName = namedType.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var definition = namedType.OriginalDefinition;
 
-        return IsKnownCollectionInterface(fullyQualifiedName);
-    }
-
-    /// <summary>
-    /// Determines if a fully qualified name is a known collection interface.
-    /// </summary>
-    /// <param name="fullyQualifiedName">The fully qualified type name.</param>
-    /// <returns>True if the type is a known collection interface.</returns>
-    private static bool IsKnownCollectionInterface(string fullyQualifiedName)
-    {
-        return fullyQualifiedName.StartsWith("global::System.Collections.Generic.List<") ||
-               fullyQualifiedName.StartsWith("global::System.Collections.Generic.IList<") ||
-               fullyQualifiedName.StartsWith("global::System.Collections.Generic.ICollection<") ||
-               fullyQualifiedName.StartsWith("global::System.Collections.Generic.IEnumerable<");
+        return definition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T
+                   or SpecialType.System_Collections_Generic_IList_T
+                   or SpecialType.System_Collections_Generic_ICollection_T
+                   or SpecialType.System_Collections_Generic_IReadOnlyList_T
+                   or SpecialType.System_Collections_Generic_IReadOnlyCollection_T ||
+               // List<T> and HashSet<T> have no SpecialType: match the unbound definition's full name exactly
+               definition.ToDisplayString() is "System.Collections.Generic.List<T>"
+                   or "System.Collections.Generic.HashSet<T>";
     }
 
     /// <summary>
@@ -940,67 +938,55 @@ public sealed class DtoGenerator : IIncrementalGenerator
     /// <returns>True if the property is a complex navigation type.</returns>
     internal static bool IsComplexNavigationType(IPropertySymbol property)
     {
-        var propertyType = property.Type;
-
         // Handle collections - check the element type
-        var isCollection = IsCollectionType(property);
-        if (isCollection)
-        {
-            // For collections, we need to check the element type
-            if (propertyType is IArrayTypeSymbol arrayType)
-            {
-                propertyType = arrayType.ElementType;
-            }
-            else if (propertyType is INamedTypeSymbol namedType && namedType.TypeArguments.Length > 0)
-            {
-                // Get the element type from the generic argument (List<T>, IEnumerable<T>, etc.)
-                propertyType = namedType.TypeArguments[0];
-            }
-        }
+        var propertyType = IsCollectionType(property) ? GetElementType(property.Type) : property.Type;
 
-        // Must be a reference type
-        if (!propertyType.IsReferenceType)
-            return false;
-
-        // Exclude strings
-        if (propertyType.SpecialType == SpecialType.System_String)
-            return false;
-
-        // Exclude other special types
-        if (propertyType.SpecialType != SpecialType.None)
+        // Must be a reference type, excluding strings and other special types
+        if (!propertyType.IsReferenceType || propertyType.SpecialType != SpecialType.None)
             return false;
 
         // Check if the type is a named type (class/struct)
         if (propertyType is not INamedTypeSymbol typeSymbol)
             return false;
 
-        // Check if the type has the [Owned] attribute - if so, it's NOT a navigation property
-        foreach (var attribute in typeSymbol.GetAttributes())
-        {
-            if (attribute.AttributeClass is null)
-                continue;
-
-            // Check for OwnedAttribute by name and namespace
-            var attributeName = attribute.AttributeClass.Name;
-            var attributeFullName = attribute.AttributeClass.ToDisplayString();
-            
-            // Match both short name and full name variations
-            if (attributeName == "OwnedAttribute" || 
-                attributeName == "Owned" ||
-                attributeFullName.EndsWith(".OwnedAttribute") ||
-                attributeFullName.EndsWith(".Owned"))
-            {
-                return false; // This is an owned type, not a navigation property
-            }
-        }
-
-        // Exclude .NET framework/BCL types (e.g. Uri, Version) - they are scalars, not EF navigation targets
-        if (IsFrameworkType(typeSymbol))
+        // An [Owned] type is NOT a navigation property, and .NET framework/BCL types (e.g. Uri, Version)
+        // are scalars, not EF navigation targets
+        if (IsOwnedType(typeSymbol) || IsFrameworkType(typeSymbol))
             return false;
 
         // If it's a class (but not a record) and not owned, it's a complex navigation type
         // Records are excluded because they're typically used as DTOs/value objects, not entities
         return typeSymbol.TypeKind == TypeKind.Class && !typeSymbol.IsRecord;
+    }
+
+    /// <summary>
+    /// Returns the element type of a collection type: the array element, or the first generic argument
+    /// (List&lt;T&gt;, IEnumerable&lt;T&gt;, etc.); any other type is returned unchanged.
+    /// </summary>
+    private static ITypeSymbol GetElementType(ITypeSymbol collectionType) => collectionType switch
+    {
+        IArrayTypeSymbol arrayType => arrayType.ElementType,
+        INamedTypeSymbol { TypeArguments.Length: > 0 } namedType => namedType.TypeArguments[0],
+        _ => collectionType
+    };
+
+    /// <summary>
+    /// Determines if a type carries the EF Core [Owned] attribute, matched by short or full name.
+    /// </summary>
+    private static bool IsOwnedType(INamedTypeSymbol typeSymbol) =>
+        typeSymbol.GetAttributes().Any(attribute => attribute.AttributeClass is not null && IsOwnedAttribute(attribute.AttributeClass));
+
+    private static bool IsOwnedAttribute(INamedTypeSymbol attributeClass)
+    {
+        // Check for OwnedAttribute by name and namespace
+        var attributeName = attributeClass.Name;
+        var attributeFullName = attributeClass.ToDisplayString();
+
+        // Match both short name and full name variations
+        return attributeName == "OwnedAttribute" ||
+               attributeName == "Owned" ||
+               attributeFullName.EndsWith(".OwnedAttribute") ||
+               attributeFullName.EndsWith(".Owned");
     }
 
     /// <summary>
@@ -1469,7 +1455,7 @@ public sealed class DtoGenerator : IIncrementalGenerator
         }
         
         builder.Append("    public ");
-        if (propertyInfo.IsNonNullableString)
+        if (propertyInfo.IsNonNullableStringProperty)
             builder.Append("required ");
         builder.Append(propertyInfo.TypeName)
                .Append(' ')
@@ -1479,7 +1465,7 @@ public sealed class DtoGenerator : IIncrementalGenerator
         {
             builder.Append(" = [];");
         }
-        else if (propertyInfo.IsComplexReferenceType)
+        else if (propertyInfo.IsComplexReferenceProperty)
         {
             builder.Append(" = null!;");
         }
@@ -1675,9 +1661,9 @@ public sealed class DtoGenerator : IIncrementalGenerator
     {
         public string Name { get; }
         public string TypeName { get; }
-        public bool IsNonNullableString { get; }
+        public bool IsNonNullableStringProperty { get; }
         public bool IsCollection { get; }
-        public bool IsComplexReferenceType { get; }
+        public bool IsComplexReferenceProperty { get; }
         public NullableAnnotation NullableAnnotation { get; }
         public List<AttributeData> ValidationAttributes { get; }
 
@@ -1692,9 +1678,9 @@ public sealed class DtoGenerator : IIncrementalGenerator
         {
             Name = name;
             TypeName = typeName;
-            IsNonNullableString = isNonNullableString;
+            IsNonNullableStringProperty = isNonNullableString;
             IsCollection = isCollection;
-            IsComplexReferenceType = isComplexReferenceType;
+            IsComplexReferenceProperty = isComplexReferenceType;
             NullableAnnotation = nullableAnnotation;
             ValidationAttributes = validationAttributes;
         }

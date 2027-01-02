@@ -4,6 +4,22 @@ public class TokenExtractorTests
 {
     #region Methods
 
+    [Theory]
+    [InlineData("Hoang {Duy", "")]
+    [InlineData("Hoang {} Bao", "")]
+    [InlineData("{} {Duy}", "{Duy}")]
+    [InlineData("{Duy} {Bao", "{Duy}")]
+    public void Extract_CurlyBrackets_ReturnsExactlyTheValidTokens(string template, string expected)
+    {
+        var tokens = new TokenExtractor(TransformOptions.CurlyBrackets).Extract(template).Select(t => t.Token);
+
+        string.Join(",", tokens).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void Extract_SameBeginAndEndTag_FindsNoToken() =>
+        new TokenExtractor(new TokenDefinition("$", "$")).Extract("a $b$ c").ShouldBeEmpty();
+
     [Fact]
     public void TokenExtractorAngledBracketTest()
     {

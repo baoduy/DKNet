@@ -43,6 +43,86 @@ public class BlobServiceTests
     }
 
     [Fact]
+    public async Task GetItemAsync_WithOneResult_ReturnsThatItem()
+    {
+        var only = new BlobDetails.BlobResult("/a.txt");
+        var service = new TestBlobService(new BlobServiceOptions(), only);
+
+        var result = await service.GetItemAsync(new BlobRequest("a.txt"));
+
+        result.ShouldBeSameAs(only);
+        service.ListingDisposed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task GetItemAsync_WithManyResults_ReturnsFirstWithoutReadingTheRest()
+    {
+        var first = new BlobDetails.BlobResult("/a.txt");
+        var service = new TestBlobService(
+            new BlobServiceOptions(), first, new BlobDetails.BlobResult("/b.txt"), new BlobDetails.BlobResult("/c.txt"));
+
+        var result = await service.GetItemAsync(new BlobRequest("a.txt"));
+
+        result.ShouldBeSameAs(first);
+        service.ItemsYielded.ShouldBe(1);
+        service.ListingDisposed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task GetItemAsync_CancelledToken_ThrowsOperationCanceledException()
+    {
+        var service = new TestBlobService(new BlobServiceOptions(), new BlobDetails.BlobResult("/a.txt"));
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => service.GetItemAsync(new BlobRequest("a.txt"), cts.Token));
+
+        service.ItemsYielded.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task OpenReadAsync_Default_ReturnsStreamOverGetAsyncData()
+    {
+        var service = new TestBlobService(new BlobServiceOptions())
+        {
+            Stored = new BlobDetails.BlobDataResult("/a.txt", BinaryData.FromString("hello"))
+        };
+
+        await using var stream = await service.OpenReadAsync(new BlobRequest("a.txt"));
+
+        stream.ShouldNotBeNull();
+        using var reader = new StreamReader(stream);
+        (await reader.ReadToEndAsync()).ShouldBe("hello");
+    }
+
+    [Fact]
+    public async Task OpenReadAsync_DefaultWithMissingBlob_ReturnsNull()
+    {
+        var service = new TestBlobService(new BlobServiceOptions());
+
+        var stream = await service.OpenReadAsync(new BlobRequest("missing.txt"));
+
+        stream.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task SaveAsync_DefaultStreamOverload_BuffersAndDelegatesWithOverwriteAndContentType()
+    {
+        var service = new TestBlobService(new BlobServiceOptions());
+        await using var content = new MemoryStream("hello"u8.ToArray());
+        var blob = new BlobDetails.BlobStreamData("a.txt", content) { Overwrite = true, ContentType = "text/custom" };
+
+        var location = await service.SaveAsync(blob);
+
+        location.ShouldBe("/a.txt");
+        service.Saved.ShouldNotBeNull();
+        service.Saved.Name.ShouldBe("a.txt");
+        service.Saved.Data.ToString().ShouldBe("hello");
+        service.Saved.Overwrite.ShouldBeTrue();
+        service.Saved.ContentType.ShouldBe("text/custom");
+    }
+
+    [Fact]
     public void ValidateFile_WithCaseInsensitiveExtension_ShouldNotThrow()
     {
         // Arrange
@@ -383,8 +463,21 @@ public class BlobServiceTests
 
     #endregion
 
-    private class TestBlobService(BlobServiceOptions options) : BlobService(options)
+    private class TestBlobService(BlobServiceOptions options, params BlobDetails.BlobResult[] items)
+        : BlobService(options)
     {
+        #region Properties
+
+        public int ItemsYielded { get; private set; }
+
+        public bool ListingDisposed { get; private set; }
+
+        public BlobDetails.BlobDataResult? Stored { get; init; }
+
+        public BlobDetails.BlobData? Saved { get; private set; }
+
+        #endregion
+
         #region Methods
 
         public override Task<bool> CheckExistsAsync(BlobRequest blob, CancellationToken cancellationToken = default) =>
@@ -394,8 +487,7 @@ public class BlobServiceTests
             throw new NotImplementedException();
 
         public override Task<BlobDetails.BlobDataResult?>
-            GetAsync(BlobRequest blob, CancellationToken cancellationToken = default) =>
-            throw new NotImplementedException();
+            GetAsync(BlobRequest blob, CancellationToken cancellationToken = default) => Task.FromResult(Stored);
 
         public override Task<Uri> GetPublicAccessUrl(
             BlobRequest blob,
@@ -406,14 +498,28 @@ public class BlobServiceTests
             BlobRequest blob,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            // Return empty enumerable for testing
+            cancellationToken.ThrowIfCancellationRequested();
             await Task.CompletedTask;
-            yield break;
+            try
+            {
+                foreach (var item in items)
+                {
+                    ItemsYielded++;
+                    yield return item;
+                }
+            }
+            finally
+            {
+                ListingDisposed = true;
+            }
         }
 
         public override Task<string> SaveAsync(BlobDetails.BlobData blob,
-            CancellationToken cancellationToken = default) =>
-            throw new NotImplementedException();
+            CancellationToken cancellationToken = default)
+        {
+            Saved = blob;
+            return Task.FromResult("/" + blob.Name);
+        }
 
         // Expose protected methods for testing
         public string TestGetBlobLocation(BlobRequest item) => GetBlobLocation(item);

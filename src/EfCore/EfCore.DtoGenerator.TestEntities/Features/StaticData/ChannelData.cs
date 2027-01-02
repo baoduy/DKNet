@@ -96,10 +96,9 @@ public sealed class ChannelData : ChannelDataBase
         string settlement,
         string country,
         string currency,
-        decimal minAmount,
-        decimal? maxAmount,
+        (decimal Min, decimal? Max) amount,
         string byUser) =>
-        new(code, name, country, currency, settlement, minAmount, maxAmount, byUser);
+        new(code, name, country, currency, settlement, amount.Min, amount.Max, byUser);
 
     #endregion
 }

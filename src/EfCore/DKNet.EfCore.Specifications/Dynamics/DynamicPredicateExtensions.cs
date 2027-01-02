@@ -74,30 +74,11 @@ public static class DynamicPredicateExtensions
             }
         }
 
-        // Validate array value for In/NotIn operations
-        if (!DynamicPredicateBuilderExtensions.ValidateArrayValue(value, operation))
-            return null;
-
-        // Coerce a string collection for In/NotIn element-wise up front, so the string[] a query string yields
-        // becomes the typed array both the enum validation below and the Dynamic LINQ Contains() clause need.
-        // A collection of any other element type is left untouched for the checks below to accept (an already
-        // typed OrderStatus[]) or skip (an int[] for an enum property - element-wise coercion of non-string
-        // elements remains out of scope, DRK-39).
-        var coercedValue = value;
-        if (operation is Ops.In or Ops.NotIn && value is IEnumerable<string> textValues
-            && !propType.TryCoerceArray(textValues, out coercedValue))
+        if (!DynamicPredicateBuilderExtensions.TryCoerceFilterValue(propType, operation, value, out var coercedValue))
             return null;
 
         // Adjust operation for type
         var op = propType.AdjustOperationForValueType(operation);
-
-        // Validate enum value if needed
-        if (!propType.ValidateEnumValue(coercedValue))
-            return null;
-
-        // Coerce scalar values (e.g. strings) to the property's CLR type; In/NotIn arrays are already typed
-        if (operation is not (Ops.In or Ops.NotIn) && !propType.TryCoerceValue(value, out coercedValue))
-            return null;
 
         // Build the dynamic LINQ predicate string using shared BuildClause method
         var predicateString = DynamicPredicateBuilderExtensions.BuildClause(normalizedPath, op, coercedValue, 0);
@@ -150,8 +131,15 @@ public static class DynamicPredicateExtensions
     }
 
     /// <summary>
-    ///     Validates and parses a raw dynamic LINQ expression string into a typed lambda.
+    ///     Validates and parses a raw dynamic LINQ expression string into a typed lambda whose values are bound
+    ///     as SQL parameters.
     /// </summary>
+    /// <remarks>
+    ///     Parses with <see cref="ParsingConfig.Default" />, not <see cref="ParameterizedConfig" />: that config
+    ///     wraps values before Dynamic LINQ promotes them, so <c>"Price &gt; 100.5"</c> against a
+    ///     <see langword="decimal" /> member would fail to parse. <see cref="ConstantParameterizer" /> binds the
+    ///     values after parsing instead.
+    /// </remarks>
     /// <typeparam name="T">Entity type.</typeparam>
     /// <param name="expression">Dynamic LINQ expression.</param>
     /// <param name="values">Expression parameter values.</param>
@@ -159,7 +147,8 @@ public static class DynamicPredicateExtensions
     private static Expression<Func<T, bool>> ParseDynamicExpression<T>(string expression, object?[] values)
     {
         DynamicPredicateBuilderExtensions.ValidateExpression(expression);
-        return DynamicExpressionParser.ParseLambda<T, bool>(ParsingConfig.Default, false, expression, values);
+        return ConstantParameterizer.Parameterize(
+            DynamicExpressionParser.ParseLambda<T, bool>(ParsingConfig.Default, false, expression, values));
     }
 
     #endregion

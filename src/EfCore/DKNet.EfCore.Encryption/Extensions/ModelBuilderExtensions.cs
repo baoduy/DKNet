@@ -44,45 +44,40 @@ public static class ModelBuilderExtensions
         ArgumentNullException.ThrowIfNull(modelBuilder);
         ArgumentNullException.ThrowIfNull(encryptionKeyProvider);
 
+        // Refuse every unsupported member across the whole model before any converter is applied.
         foreach (var entityType in modelBuilder.Model.GetEntityTypes())
         {
-            foreach (var complexProperty in entityType.GetComplexProperties())
-            {
-                RefuseEncryptedComplexMembers(complexProperty);
-            }
-
-            foreach (var navigation in entityType.GetNavigations().Concat<IReadOnlyPropertyBase>(entityType.GetSkipNavigations()))
-            {
-                if (IsEncrypted(navigation.PropertyInfo))
-                {
-                    throw NotStringException(navigation.PropertyInfo, navigation.ClrType);
-                }
-            }
+            RefuseEncryptedNonScalarMembers(entityType);
         }
 
         foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(e => e.GetProperties()))
         {
-            var propertyInfo = property.PropertyInfo;
-            if (!IsEncrypted(propertyInfo))
-            {
-                continue;
-            }
-
-            if (property.ClrType != typeof(string))
-            {
-                throw NotStringException(propertyInfo, property.ClrType);
-            }
-
-            if (property.IsPrimaryKey() || property.IsForeignKey())
-            {
-                throw new InvalidOperationException(
-                    $"Property '{propertyInfo.DeclaringType!.Name}.{propertyInfo.Name}' is marked with [Encrypted] but is a primary key or foreign key column, which is not supported.");
-            }
-
-            var key = encryptionKeyProvider.GetKey(propertyInfo.DeclaringType!);
-            var converter = new ColumnEncryptionConverter(new AesGcmColumnEncryptionProvider(key));
-            property.SetValueConverter(converter);
+            ApplyEncryption(property, encryptionKeyProvider);
         }
+    }
+
+    private static void ApplyEncryption(IMutableProperty property, IEncryptionKeyProvider encryptionKeyProvider)
+    {
+        var propertyInfo = property.PropertyInfo;
+        if (!IsEncrypted(propertyInfo))
+        {
+            return;
+        }
+
+        if (property.ClrType != typeof(string))
+        {
+            throw NotStringException(propertyInfo, property.ClrType);
+        }
+
+        if (property.IsPrimaryKey() || property.IsForeignKey())
+        {
+            throw new InvalidOperationException(
+                $"Property '{propertyInfo.DeclaringType!.Name}.{propertyInfo.Name}' is marked with [Encrypted] but is a primary key or foreign key column, which is not supported.");
+        }
+
+        var key = encryptionKeyProvider.GetKey(propertyInfo.DeclaringType!);
+        var converter = new ColumnEncryptionConverter(new AesGcmColumnEncryptionProvider(key));
+        property.SetValueConverter(converter);
     }
 
     private static bool IsEncrypted([NotNullWhen(true)] PropertyInfo? propertyInfo) =>
@@ -91,6 +86,22 @@ public static class ModelBuilderExtensions
     private static InvalidOperationException NotStringException(PropertyInfo propertyInfo, Type clrType) =>
         new(
             $"Property '{propertyInfo.DeclaringType!.Name}.{propertyInfo.Name}' is marked with [Encrypted] but is of type '{clrType.Name}', which is not supported. Only string properties can be encrypted.");
+
+    private static void RefuseEncryptedNonScalarMembers(IMutableEntityType entityType)
+    {
+        foreach (var complexProperty in entityType.GetComplexProperties())
+        {
+            RefuseEncryptedComplexMembers(complexProperty);
+        }
+
+        foreach (var navigation in entityType.GetNavigations().Concat<IReadOnlyPropertyBase>(entityType.GetSkipNavigations()))
+        {
+            if (IsEncrypted(navigation.PropertyInfo))
+            {
+                throw NotStringException(navigation.PropertyInfo, navigation.ClrType);
+            }
+        }
+    }
 
     private static void RefuseEncryptedComplexMembers(IReadOnlyComplexProperty complexProperty)
     {

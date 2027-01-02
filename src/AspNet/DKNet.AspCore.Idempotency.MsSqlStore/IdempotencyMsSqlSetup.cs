@@ -64,12 +64,11 @@ public static class IdempotencyMsSqlSetup
     /// <returns>The service collection for chaining.</returns>
     /// <example>
     ///     <code>
-    ///     builder.Services.AddIdempotencyMsSqlStore(
+    ///     builder.Services.AddIdempotencyWithMsSqlStore(
     ///         builder.Configuration.GetConnectionString("IdempotencyDb"),
     ///         options =>
     ///         {
     ///             options.Expiration = TimeSpan.FromHours(48);
-    ///             options.FailOpen = false;
     ///         });
     ///     </code>
     /// </example>

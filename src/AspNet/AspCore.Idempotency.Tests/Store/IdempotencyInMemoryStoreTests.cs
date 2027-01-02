@@ -122,14 +122,16 @@ public sealed class IdempotencyInMemoryStoreTests
         var stub = new NonAtomicCheckThenActStore();
         var key = Guid.NewGuid().ToString();
         using var barrier = new Barrier(25);
+        using var neverSet = new ManualResetEventSlim(false);
 
-        // Act - caller 0 checks at once; callers 1..24 check 200 ms later
+        // Act - caller 0 checks at once; callers 1..24 check 200 ms later (a timed wait on an event that is
+        // never set holds them for exactly the timeout)
         var tasks = Enumerable.Range(0, 25)
             .Select(caller => Task.Factory.StartNew(() =>
             {
                 barrier.SignalAndWait();
                 if (caller > 0)
-                    Thread.Sleep(200);
+                    neverSet.Wait(200);
                 return stub.TryReserve(key);
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default))
             .ToArray();

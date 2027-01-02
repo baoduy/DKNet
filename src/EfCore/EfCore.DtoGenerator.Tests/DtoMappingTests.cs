@@ -30,8 +30,7 @@ public class DtoMappingTests
             "T+1",
             "US",
             "USD",
-            1,
-            1000,
+            (1, 1000),
             "sys");
         var merchantChannel = new MerchantChannel(Guid.NewGuid(), ChannelCodes.Wallet, "T+1", 10, 1000, "admin");
 
@@ -94,8 +93,7 @@ public class DtoMappingTests
             "T+1",
             "US",
             "USD",
-            10.00m,
-            10000.00m,
+            (10.00m, 10000.00m),
             "system");
 
         // Act
@@ -127,8 +125,7 @@ public class DtoMappingTests
             "T+2",
             "UK",
             "GBP",
-            50.00m,
-            null,
+            (50.00m, null),
             "admin");
 
         // Act

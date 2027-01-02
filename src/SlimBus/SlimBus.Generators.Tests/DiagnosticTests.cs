@@ -13,6 +13,17 @@ public class DiagnosticTests
         }
         """;
 
+    private const string ProductDtoApi = """
+        using DKNet.EfCore.DtoGenerator;
+        using MyDomain;
+
+        namespace MyApi
+        {
+            [GenerateDto(typeof(Product))]
+            public partial record ProductDto;
+        }
+        """;
+
     [Fact]
     public void Run_WithNoGenerateDtoForEntity_ReportsDKCRUDGEN001()
     {
@@ -34,9 +45,14 @@ public class DiagnosticTests
             }
             """;
 
-        var (_, diagnostics, _) = GeneratorTestHelper.Run(domain, EmptyApi);
+        var (_, diagnostics, result) = GeneratorTestHelper.Run(domain, EmptyApi);
 
         diagnostics.ShouldContain(d => d.Id == "DKCRUDGEN001");
+
+        // No DTO means nothing is emitted for the entity at all.
+        var text = GeneratorTestHelper.GeneratedText(result);
+        text.ShouldNotContain("CreateProductRequest");
+        text.ShouldNotContain("DeleteProductRequest");
     }
 
     [Fact]
@@ -119,10 +135,19 @@ public class DiagnosticTests
         diagnostics.ShouldContain(d => d.Id == "DKCRUDGEN003");
     }
 
-    [Fact]
-    public void Run_WithNonPublicCrudMember_ReportsDKCRUDGEN004()
+    // A rejected member is reported and never emitted, yet it still counts as a CRUD member: the entity keeps
+    // the rest of its generated slice (its delete request, or its other members).
+    [Theory]
+    [InlineData("public Product(string name) => Name = name;\n[CrudUpdate] internal void Rename(string name) => Name = name;",
+        "DKCRUDGEN004", "RenameProductRequest", "record DeleteProductRequest")]
+    [InlineData("public Product(string name) => Name = name;\n[CrudUpdate][CrudAction] public void Rename(string name) => Name = name;",
+        "DKCRUDGEN007", "RenameProductRequest", "record DeleteProductRequest")]
+    [InlineData("[CrudCreate] internal Product(string name) => Name = name;\n[CrudUpdate] public void Rename(string name) => Name = name;",
+        "DKCRUDGEN004", "CreateProductRequest", "RenameProductRequest")]
+    public void Run_WithNonPublicOrDoublyMarkedCrudMember_ReportsItAndSkipsOnlyThatMember(
+        string members, string id, string absent, string present)
     {
-        const string domain = """
+        var domain = $$"""
             using System;
             using DKNet.EfCore.Abstractions.Attributes;
             using DKNet.EfCore.Abstractions.Entities;
@@ -131,31 +156,19 @@ public class DiagnosticTests
             {
                 public class Product : IEntity<Guid>
                 {
-                    public Product(string name) => Name = name;
-
-                    [CrudUpdate]
-                    internal void Rename(string name) => Name = name;
-
+                    {{members}}
                     public Guid Id { get; private set; }
                     public string Name { get; private set; } = string.Empty;
                 }
             }
             """;
 
-        const string api = """
-            using DKNet.EfCore.DtoGenerator;
-            using MyDomain;
+        var (_, diagnostics, result) = GeneratorTestHelper.Run(domain, ProductDtoApi);
 
-            namespace MyApi
-            {
-                [GenerateDto(typeof(Product))]
-                public partial record ProductDto;
-            }
-            """;
-
-        var (_, diagnostics, _) = GeneratorTestHelper.Run(domain, api);
-
-        diagnostics.ShouldContain(d => d.Id == "DKCRUDGEN004");
+        diagnostics.Count(d => d.Id == id).ShouldBe(1);
+        var text = GeneratorTestHelper.GeneratedText(result);
+        text.ShouldNotContain(absent);
+        text.ShouldContain(present);
     }
 
     [Fact]

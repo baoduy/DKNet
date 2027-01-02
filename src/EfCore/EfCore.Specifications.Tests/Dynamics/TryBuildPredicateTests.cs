@@ -123,6 +123,18 @@ public class TryBuildPredicateTests
     }
 
     [Fact]
+    public void TryBuildPredicate_IsNotNullOnEnumWithIgnoredValue_ReturnsTheNullCheck()
+    {
+        // The twin of the IsNull case above: IsNotNull also takes no value, so the ignored string.Empty must not
+        // be validated against the enum.
+        var ok = DynamicPredicateExtensions.TryBuildPredicate<Order>(
+            "Status", Ops.IsNotNull, string.Empty, out var predicate);
+
+        ok.ShouldBeTrue();
+        predicate!.Compile()(new Order { Status = OrderStatus.Shipped }).ShouldBeTrue();
+    }
+
+    [Fact]
     public void TryBuildPredicate_IsNotNullOnUnknownProperty_StillReturnsFalse()
     {
         var ok = DynamicPredicateExtensions.TryBuildPredicate<Order>(

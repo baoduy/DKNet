@@ -124,7 +124,10 @@
     <PackageVersion Include="Markdig" Version="1.4.0" />
     <PackageVersion Include="PdfPig" Version="0.1.16" />
     <PackageVersion Include="PuppeteerSharp" Version="25.12.0" />
-    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+    <!-- Override vulnerable transitive: Aspire.Hosting 13.6.5 and Aspire.Hosting.SqlServer 13.6.5 pull YamlDotNet 18.1.0
+         (GHSA-r5w3-c3gf-w53h, High). 18.1.2 is the first patched version; referenced directly by
+         Aspire.Hosting.ServiceBus and DKNet.Svc.PdfGenerators. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
   <ItemGroup>
     <PackageVersion Include="Meziantou.Analyzer" Version="3.0.290">
