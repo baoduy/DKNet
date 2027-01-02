@@ -313,7 +313,7 @@ public sealed class AzureStorageBlobService(IOptions<AzureStorageOptions> option
 
         var client = await GetClient();
         var location = GetBlobLocation(blob);
-        var options = new BlobUploadOptions
+        var uploadOptions = new BlobUploadOptions
         {
             HttpHeaders = string.IsNullOrWhiteSpace(blob.ContentType)
                 ? null
@@ -322,7 +322,7 @@ public sealed class AzureStorageBlobService(IOptions<AzureStorageOptions> option
             // Same conflict check UploadAsync(stream, overwrite: false) applies: fail if the blob already exists.
             Conditions = blob.Overwrite ? null : new BlobRequestConditions { IfNoneMatch = ETag.All }
         };
-        await client.GetBlobClient(location).UploadAsync(content, options, cancellationToken);
+        await client.GetBlobClient(location).UploadAsync(content, uploadOptions, cancellationToken);
         return blob.Name;
     }
 

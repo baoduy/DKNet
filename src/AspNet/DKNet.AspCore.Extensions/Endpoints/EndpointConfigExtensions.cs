@@ -120,19 +120,12 @@ public static class EndpointConfigExtensions
 
             return [.. configs.Select(config => app.MapEndpointConfig(config, versionSet, options))];
         }
-
         private RouteGroupBuilder MapEndpointConfig(
             IEndpointConfig config,
             ApiVersionSet? versionSet,
             EndpointRegistrationOptions options)
         {
-            var routeTemplate = options.RouteTemplate is not null
-                ? options.RouteTemplate(config)
-                : options.EnableVersioning
-                    ? $"/v{{version:apiVersion}}{config.GroupEndpoint}"
-                    : config.GroupEndpoint;
-
-            var group = app.MapGroup(routeTemplate);
+            var group = app.MapGroup(ResolveRouteTemplate(config, options));
 
             if (versionSet is not null)
                 group = group
@@ -150,44 +143,7 @@ public static class EndpointConfigExtensions
             // ConfigureGroup's own registration order. IEndpointFilterFactory.Create runs once, at endpoint-build
             // time, so an IContextualSource-declared member with no setter (DKNet.AspCore.Extensions'
             // ContextualMemberScanner) fails fast at startup rather than on first request.
-            group.AddEndpointFilterFactory((factoryContext, next) =>
-            {
-                // IServiceProviderIsService, not GetService: IContextualRequestPopulationService is scoped
-                // (finding 3), and factoryContext.ApplicationServices is the root provider — resolving a scoped
-                // service directly from it throws under ValidateScopes=true. Asking "is it registered" answers
-                // the fail-fast question without instantiating anything from the wrong scope.
-                var isServiceRegistered = factoryContext.ApplicationServices.GetService<IServiceProviderIsService>();
-                var hasDeclaredMembers = false;
-                foreach (var parameter in factoryContext.MethodInfo.GetParameters())
-                {
-                    var members = ContextualMemberScanner.GetDeclaredMembers(parameter.ParameterType);
-                    if (members.Length == 0) continue;
-
-                    hasDeclaredMembers = true;
-                    if (isServiceRegistered?.IsService(typeof(IContextualRequestPopulationService)) != true)
-                        throw new InvalidOperationException(
-                            $"'{parameter.ParameterType.FullName}' declares a contextual source (e.g. " +
-                            $"{nameof(FromClaimAttribute)}) but " +
-                            $"{nameof(ContextualRequestPopulationServiceCollectionExtensions.AddContextualRequestPopulation)}() " +
-                            "was never called. Call it on the service collection, or remove the declaration.");
-                }
-
-                // No parameter type declares a contextual source: install nothing, so every request on this
-                // endpoint skips the scoped service resolution and argument loop below entirely (P16).
-                if (!hasDeclaredMembers) return next;
-
-                return async invocationContext =>
-                {
-                    var population = invocationContext.HttpContext.RequestServices
-                        .GetService<IContextualRequestPopulationService>();
-                    if (population is not null)
-                        foreach (var argument in invocationContext.Arguments)
-                            if (argument is not null)
-                                population.Populate(argument, invocationContext.HttpContext);
-
-                    return await next(invocationContext);
-                };
-            });
+            group.AddEndpointFilterFactory(CreateContextualPopulationFilter);
 
             // Registration order only: host setup is applied before authorization is required below, so
             // host filters wrap the endpoint's own filters. At runtime those filters still execute after
@@ -205,5 +161,60 @@ public static class EndpointConfigExtensions
             config.Map(group);
             return group;
         }
+    }
+
+    private static string ResolveRouteTemplate(IEndpointConfig config, EndpointRegistrationOptions options)
+    {
+        if (options.RouteTemplate is not null) return options.RouteTemplate(config);
+
+        return options.EnableVersioning
+            ? $"/v{{version:apiVersion}}{config.GroupEndpoint}"
+            : config.GroupEndpoint;
+    }
+
+    private static EndpointFilterDelegate CreateContextualPopulationFilter(
+        EndpointFilterFactoryContext factoryContext,
+        EndpointFilterDelegate next)
+    {
+        // No parameter type declares a contextual source: install nothing, so every request on this
+        // endpoint skips the scoped service resolution and argument loop below entirely (P16).
+        if (!HasContextualParameters(factoryContext)) return next;
+
+        return async invocationContext =>
+        {
+            var population = invocationContext.HttpContext.RequestServices
+                .GetService<IContextualRequestPopulationService>();
+            if (population is not null)
+                foreach (var argument in invocationContext.Arguments)
+                    if (argument is not null)
+                        population.Populate(argument, invocationContext.HttpContext);
+
+            return await next(invocationContext);
+        };
+    }
+
+    private static bool HasContextualParameters(EndpointFilterFactoryContext factoryContext)
+    {
+        // IServiceProviderIsService, not GetService: IContextualRequestPopulationService is scoped
+        // (finding 3), and factoryContext.ApplicationServices is the root provider — resolving a scoped
+        // service directly from it throws under ValidateScopes=true. Asking "is it registered" answers
+        // the fail-fast question without instantiating anything from the wrong scope.
+        var isServiceRegistered = factoryContext.ApplicationServices.GetService<IServiceProviderIsService>();
+        var hasDeclaredMembers = false;
+        foreach (var parameter in factoryContext.MethodInfo.GetParameters())
+        {
+            var members = ContextualMemberScanner.GetDeclaredMembers(parameter.ParameterType);
+            if (members.Length == 0) continue;
+
+            hasDeclaredMembers = true;
+            if (isServiceRegistered?.IsService(typeof(IContextualRequestPopulationService)) != true)
+                throw new InvalidOperationException(
+                    $"'{parameter.ParameterType.FullName}' declares a contextual source (e.g. " +
+                    $"{nameof(FromClaimAttribute)}) but " +
+                    $"{nameof(ContextualRequestPopulationServiceCollectionExtensions.AddContextualRequestPopulation)}() " +
+                    "was never called. Call it on the service collection, or remove the declaration.");
+        }
+
+        return hasDeclaredMembers;
     }
 }

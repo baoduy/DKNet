@@ -159,6 +159,51 @@ public class DiagnosticTests
     }
 
     [Fact]
+    public void Run_WithNonPublicCrudCreateConstructor_ReportsDKCRUDGEN004AndEmitsNoCreateRequest()
+    {
+        const string domain = """
+            using System;
+            using DKNet.EfCore.Abstractions.Attributes;
+            using DKNet.EfCore.Abstractions.Entities;
+
+            namespace MyDomain
+            {
+                public class Product : IEntity<Guid>
+                {
+                    [CrudCreate]
+                    internal Product(string name) => Name = name;
+
+                    [CrudUpdate]
+                    public void Rename(string name) => Name = name;
+
+                    public Guid Id { get; private set; }
+                    public string Name { get; private set; } = string.Empty;
+                }
+            }
+            """;
+
+        const string api = """
+            using DKNet.EfCore.DtoGenerator;
+            using MyDomain;
+
+            namespace MyApi
+            {
+                [GenerateDto(typeof(Product))]
+                public partial record ProductDto;
+            }
+            """;
+
+        var (_, diagnostics, result) = GeneratorTestHelper.Run(domain, api);
+
+        var diagnostic = diagnostics.Single(d => d.Id == "DKCRUDGEN004");
+        diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .ShouldBe("Member 'Product..ctor' is marked [CrudCreate]/[CrudUpdate] but is not public");
+        var text = GeneratorTestHelper.GeneratedText(result);
+        text.ShouldNotContain("CreateProductRequest");
+        text.ShouldContain("RenameProductRequest");
+    }
+
+    [Fact]
     public void Run_WithMemberMarkedBothUpdateAndAction_ReportsDKCRUDGEN007NamingTheMethod()
     {
         const string domain = """

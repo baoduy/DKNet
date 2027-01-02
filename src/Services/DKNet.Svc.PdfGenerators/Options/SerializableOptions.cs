@@ -75,7 +75,14 @@ public class SerializableOptions
     public PdfGeneratorOptions ToPdfGeneratorOptions()
     {
         var options = new PdfGeneratorOptions();
+        ApplyNamedOptions(options);
+        ApplyValueOptions(options);
+        return options;
+    }
 
+    // Options given by name: a known name resolves to its built-in value, an unknown one to a custom value or none.
+    private void ApplyNamedOptions(PdfGeneratorOptions options)
+    {
         if (ModuleOptions != null)
             options.ModuleOptions =
                 PropertyService.TryGetPropertyValue<ModuleOptions, ModuleOptions>(
@@ -95,6 +102,14 @@ public class SerializableOptions
                 out var codeHighlightTheme))
             options.CodeHighlightTheme = codeHighlightTheme;
 
+        if (Format != null &&
+            PropertyService.TryGetPropertyValue<PaperFormat, PaperFormat>(Format, out var format))
+            options.Format = format;
+    }
+
+    // Options copied as given; an unset (null) one keeps the PdfGeneratorOptions default.
+    private void ApplyValueOptions(PdfGeneratorOptions options)
+    {
         if (EnableAutoLanguageDetection != null)
             options.EnableAutoLanguageDetection = EnableAutoLanguageDetection.Value;
 
@@ -116,15 +131,9 @@ public class SerializableOptions
 
         if (IsLandscape != null) options.IsLandscape = IsLandscape.Value;
 
-        if (Format != null &&
-            PropertyService.TryGetPropertyValue<PaperFormat, PaperFormat>(Format, out var format))
-            options.Format = format;
-
         if (Scale != null) options.Scale = Scale.Value;
 
         if (TableOfContents != null) options.TableOfContents = TableOfContents;
-
-        return options;
     }
 
     #endregion

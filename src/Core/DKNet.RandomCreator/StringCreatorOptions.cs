@@ -10,12 +10,6 @@ public sealed class StringCreatorOptions
 {
     #region Properties
 
-    // Commented out for future use
-    // /// <summary>
-    // /// If true, only alphabetic characters will be used.
-    // /// </summary>
-    // public bool AlphabeticOnly { get; set; }
-
     /// <summary>
     ///     Gets or sets minimum number of numeric characters required.
     /// </summary>

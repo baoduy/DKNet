@@ -45,7 +45,8 @@ public class ValueFormatter : IValueFormatter
             ? string.Empty
             : value switch
             {
-                bool b => b ? "Yes" : "No",
+                true => "Yes",
+                false => "No",
                 int a => a.ToString(IntegerFormat, CultureInfo.InvariantCulture),
                 long a => a.ToString(IntegerFormat, CultureInfo.InvariantCulture),
                 double a => a.ToString(NumberFormat, CultureInfo.InvariantCulture),
