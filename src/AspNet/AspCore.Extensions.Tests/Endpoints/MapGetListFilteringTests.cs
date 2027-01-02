@@ -262,6 +262,18 @@ public class MapGetListFilteringTests(PagingTestHost host) : IClassFixture<Pagin
     }
 
     [Fact]
+    public async Task MapGetList_WhitespaceOnlySearch_LeavesTheListingUntouched()
+    {
+        // Whitespace-only is blank too: it must not be refused as shorter than the minimum search length.
+        var response = await host.Client.GetAsync("/p/widgets?search=%20%20%20&pageSize=100");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var page = await response.Content.ReadFromJsonAsync<PagedResponse<WidgetModel>>();
+        page.ShouldNotBeNull();
+        page.TotalItemCount.ShouldBe(PagingTestHost.SeededWidgetCount);
+    }
+
+    [Fact]
     public async Task MapGetList_SearchMatchingNothing_Returns200WithAnEmptyPage()
     {
         var response = await host.Client.GetAsync("/p/widgets?search=no-such-widget");
