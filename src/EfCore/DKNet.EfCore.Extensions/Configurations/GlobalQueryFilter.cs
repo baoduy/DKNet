@@ -78,8 +78,7 @@ public abstract class GlobalQueryFilter : IGlobalModelBuilder
     public void Apply(ModelBuilder modelBuilder, DbContext context)
     {
         var entityTypes = GetEntityTypes(modelBuilder);
-        KnownFilterKeys[FilterKey] = IsIgnorable;
-        _ignorableFilterKeysCache = KnownFilterKeys.Where(kv => kv.Value).Select(kv => kv.Key).ToArray();
+        RegisterFilterKey(FilterKey, IsIgnorable);
 
         foreach (var entityType in entityTypes)
         {
@@ -95,6 +94,16 @@ public abstract class GlobalQueryFilter : IGlobalModelBuilder
                 ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
             }
         }
+    }
+
+    /// <summary>
+    ///     Records <paramref name="isIgnorable" /> for <paramref name="filterKey" /> and rebuilds the
+    ///     <see cref="IgnorableFilterKeys" /> snapshot. Static state is only written here, never from an instance member body.
+    /// </summary>
+    private static void RegisterFilterKey(string filterKey, bool isIgnorable)
+    {
+        KnownFilterKeys[filterKey] = isIgnorable;
+        _ignorableFilterKeysCache = KnownFilterKeys.Where(kv => kv.Value).Select(kv => kv.Key).ToArray();
     }
 
     /// <summary>

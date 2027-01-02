@@ -30,7 +30,7 @@ internal static class SequenceExtensions
         /// <param name="assemblies"></param>
         internal void RegisterSequences(params Assembly[] assemblies)
         {
-            var sequenceEnums = assemblies.SelectMany(a => a.Extract().Enums()).ToList()
+            var sequenceEnums = assemblies.SelectMany(a => a.Extract().Enums())
                 .Where(e => e.HasAttribute<SqlSequenceAttribute>())
                 .ToList();
 

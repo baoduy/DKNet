@@ -141,27 +141,23 @@ public abstract class DataSeedingConfiguration<TEntity> : IDataSeedingConfigurat
     }
 
     #endregion
+}
 
-    #region KeyArrayComparer
+/// <summary>
+///     Compares primary key value arrays element-by-element, so composite keys are supported.
+/// </summary>
+file sealed class KeyArrayComparer : IEqualityComparer<object?[]>
+{
+    public static readonly KeyArrayComparer Instance = new();
 
-    /// <summary>
-    ///     Compares primary key value arrays element-by-element, so composite keys are supported.
-    /// </summary>
-    private sealed class KeyArrayComparer : IEqualityComparer<object?[]>
+    public bool Equals(object?[]? x, object?[]? y) =>
+        x is not null && y is not null && x.SequenceEqual(y);
+
+    public int GetHashCode(object?[] obj)
     {
-        public static readonly KeyArrayComparer Instance = new();
-
-        public bool Equals(object?[]? x, object?[]? y) =>
-            x is not null && y is not null && x.SequenceEqual(y);
-
-        public int GetHashCode(object?[] obj)
-        {
-            var hash = default(HashCode);
-            foreach (var value in obj)
-                hash.Add(value);
-            return hash.ToHashCode();
-        }
+        var hash = default(HashCode);
+        foreach (var value in obj)
+            hash.Add(value);
+        return hash.ToHashCode();
     }
-
-    #endregion
 }

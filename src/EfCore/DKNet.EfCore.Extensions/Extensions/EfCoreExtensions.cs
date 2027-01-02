@@ -202,12 +202,19 @@ public static class EfCoreExtensions
             // SQL Server refuses a command on a connection with a pending local transaction unless the command is
             // enlisted in it, so join EF's current transaction (null when there is none).
             command.Transaction = context.Database.CurrentTransaction?.GetDbTransaction();
-            command.CommandText = context.IsSqlServer()
-                ? $"SELECT NEXT VALUE FOR {att.Schema}.{sequenceName}"
-                : context.IsNpgsql()
-                    ? $"SELECT nextval('{att.Schema}.\"{sequenceName}\"')"
-                    : throw new NotSupportedException(
-                        $"Provider '{context.Database.ProviderName}' is not supported for sequence value generation.");
+            if (context.IsSqlServer())
+            {
+                command.CommandText = $"SELECT NEXT VALUE FOR {att.Schema}.{sequenceName}";
+            }
+            else if (context.IsNpgsql())
+            {
+                command.CommandText = $"SELECT nextval('{att.Schema}.\"{sequenceName}\"')";
+            }
+            else
+            {
+                throw new NotSupportedException(
+                    $"Provider '{context.Database.ProviderName}' is not supported for sequence value generation.");
+            }
 
             // Use EF Core's own (reference-counted, transaction-aware) connection management, and always release it
             // via `finally` - an unhandled exception between Open and Close must not leak the open reference and

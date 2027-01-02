@@ -262,8 +262,7 @@ internal static class DynamicPredicateBuilderExtensions
     internal static bool TryConvertEnum(this Type enumType, object? value, out object? converted)
     {
         if (value is string name
-            && Enum.TryParse(enumType.GetNonNullableType(), name, ignoreCase: true, out converted)
-            && converted is not null)
+            && Enum.TryParse(enumType.GetNonNullableType(), name, ignoreCase: true, out converted))
             return true;
 
         converted = null;

@@ -109,18 +109,6 @@ public sealed class Merchant : AggregateRoot, ICodeEntity
         SetUpdatedBy(byUser);
     }
 
-    private MerchantBalance GetOrCreateBalance(string currency, string byUser)
-    {
-        var balance = _merchantBalances.FirstOrDefault(b =>
-            string.Equals(b.Currency, currency, StringComparison.OrdinalIgnoreCase));
-        if (balance is not null) return balance;
-
-        balance = MerchantBalance.Create(Id, this, currency, byUser);
-        _merchantBalances.Add(balance);
-
-        return balance;
-    }
-
     public void LinkClientAppInfo(ClientAppInfo info, string byUser)
     {
         ClientAppInfo = info;

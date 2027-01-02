@@ -66,6 +66,29 @@ public class GlobalQueryFilterTests
         ReferenceEquals(first, second).ShouldBeTrue();
     }
 
+    [Fact]
+    public void IgnorableFilterKeys_IgnorableAndNonIgnorableAppliedTwice_ListsOnlyIgnorableKeyOnce()
+    {
+        // Arrange
+        using var context = new PassingFilterDbContext(
+            new DbContextOptionsBuilder<PassingFilterDbContext>().UseSqlite("Data Source=:memory:").Options);
+        var modelBuilder = new ModelBuilder();
+        var ignorable = new PassingFilter();
+        var nonIgnorable = new NonIgnorableFilter();
+
+        // Act
+        for (var i = 0; i < 2; i++)
+        {
+            ignorable.Apply(modelBuilder, context);
+            nonIgnorable.Apply(modelBuilder, context);
+        }
+
+        // Assert
+        var keys = GlobalQueryFilter.IgnorableFilterKeys;
+        keys.Count(k => k == nameof(PassingFilter)).ShouldBe(1);
+        keys.ShouldNotContain(nameof(NonIgnorableFilter));
+    }
+
     #endregion
 }
 
@@ -124,6 +147,26 @@ internal sealed class PassingFilter : GlobalQueryFilter
 
     protected override Expression<Func<TEntity, bool>>? HasQueryFilter<TEntity>(DbContext context) =>
         x => !((IFilterable)x).IsHidden;
+
+    #endregion
+}
+
+internal sealed class NonIgnorableFilter : GlobalQueryFilter
+{
+    #region Properties
+
+    public override string FilterKey => nameof(NonIgnorableFilter);
+
+    public override bool IsIgnorable => false;
+
+    #endregion
+
+    #region Methods
+
+    protected override IEnumerable<IMutableEntityType> GetEntityTypes(ModelBuilder modelBuilder) =>
+        modelBuilder.Model.GetEntityTypes().Where(t => t.ClrType == typeof(FilterableEntity));
+
+    protected override Expression<Func<TEntity, bool>>? HasQueryFilter<TEntity>(DbContext context) => null;
 
     #endregion
 }

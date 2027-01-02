@@ -91,6 +91,28 @@ public class OrderingWindowTrackingTests : IAsyncLifetime
     }
 
     [Fact]
+    public void ApplySpecs_NoOrderClause_EmitsNoOrderBy()
+    {
+        // Act
+        var sql = _repository.Query(new UnorderedSpecification()).ToQueryString();
+
+        // Assert
+        sql.ShouldNotContain("ORDER BY");
+    }
+
+    [Theory]
+    [InlineData(false, "ORDER BY \"p\".\"Name\"")]
+    [InlineData(true, "ORDER BY \"p\".\"Name\" DESC")]
+    public void ApplySpecs_SingleOrderClause_OrdersByThatColumnInItsDirection(bool descending, string expectedOrderBy)
+    {
+        // Act
+        var sql = _repository.Query(new SingleNameOrderSpecification(descending)).ToQueryString();
+
+        // Assert: the ORDER BY clause is the last line of the command text
+        sql[sql.IndexOf("ORDER BY", StringComparison.Ordinal)..].TrimEnd().ShouldBe(expectedOrderBy);
+    }
+
+    [Fact]
     public async Task ApplySpecs_ResultWindow_SkipTenTakeFive_ReturnsFiveStartingAtEleventh()
     {
         // Arrange: 20 products ordered by Id, so the window is deterministic.
@@ -210,6 +232,19 @@ public class OrderingWindowTrackingTests : IAsyncLifetime
             Skip(5);
             Take(10);
             AsNoTracking();
+        }
+    }
+
+    private sealed class UnorderedSpecification : Specification<Product>;
+
+    private sealed class SingleNameOrderSpecification : Specification<Product>
+    {
+        public SingleNameOrderSpecification(bool descending)
+        {
+            if (descending)
+                AddOrderByDescending(p => p.Name);
+            else
+                AddOrderBy(p => p.Name);
         }
     }
 
