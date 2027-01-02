@@ -211,6 +211,37 @@ internal static class DynamicPredicateBuilderExtensions
     }
 
     /// <summary>
+    ///     Validates <paramref name="value" /> for <paramref name="operation" /> and coerces it to the property's
+    ///     CLR type (an element-typed array for In/NotIn).
+    /// </summary>
+    /// <returns><see langword="false" /> when the value is unusable for the property.</returns>
+    internal static bool TryCoerceFilterValue(Type propType, Ops operation, object? value, out object? coercedValue)
+    {
+        coercedValue = value;
+
+        // Validate array value for In/NotIn operations
+        if (!ValidateArrayValue(value, operation))
+            return false;
+
+        // Coerce a string collection for In/NotIn element-wise up front, so the string[] a query string yields
+        // becomes the typed array both the enum validation below and the Dynamic LINQ Contains() clause need.
+        // A collection of any other element type is left untouched for the checks below to accept (an already
+        // typed OrderStatus[]) or skip (an int[] for an enum property - element-wise coercion of non-string
+        // elements remains out of scope, DRK-39).
+        var isArrayOperation = operation is Ops.In or Ops.NotIn;
+        if (isArrayOperation && value is IEnumerable<string> textValues
+            && !propType.TryCoerceArray(textValues, out coercedValue))
+            return false;
+
+        // Validate enum value if needed
+        if (!propType.ValidateEnumValue(coercedValue))
+            return false;
+
+        // Coerce scalar values (e.g. strings) to the property's CLR type; In/NotIn arrays are already typed
+        return isArrayOperation || propType.TryCoerceValue(value, out coercedValue);
+    }
+
+    /// <summary>
     ///     Validates if a value is a valid array/collection for In/NotIn operations.
     ///     Returns false for null, empty collections, or non-enumerable types (including string).
     /// </summary>

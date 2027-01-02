@@ -58,12 +58,23 @@ public static class DynamicPredicateExtensions
 
         // IsNull/IsNotNull take no value, so none of the value validations below can apply — an enum column
         // would otherwise be rejected because no ignored value converts to the enum. Build and parse the
-        // value-less clause directly. A non-nullable value type cannot be compared to null; the parser
-        // rejects it and that field simply does not support the operation.
+        // value-less clause directly.
         if (operation is Ops.IsNull or Ops.IsNotNull)
-            return ParseOrNull<T>(DynamicPredicateBuilderExtensions.BuildClause(normalizedPath, operation, null, 0), null);
+        {
+            var nullClause = DynamicPredicateBuilderExtensions.BuildClause(normalizedPath, operation, null, 0);
+            try
+            {
+                return DynamicExpressionParser.ParseLambda<T, bool>(ParameterizedConfig, false, nullClause);
+            }
+            catch (ParseException)
+            {
+                // A non-nullable value type cannot be compared to null; that field simply does not support
+                // the operation, reported the same way as every other unusable condition.
+                return null;
+            }
+        }
 
-        if (!TryCoerceFilterValue(propType, operation, value, out var coercedValue))
+        if (!DynamicPredicateBuilderExtensions.TryCoerceFilterValue(propType, operation, value, out var coercedValue))
             return null;
 
         // Adjust operation for type
@@ -72,62 +83,22 @@ public static class DynamicPredicateExtensions
         // Build the dynamic LINQ predicate string using shared BuildClause method
         var predicateString = DynamicPredicateBuilderExtensions.BuildClause(normalizedPath, op, coercedValue, 0);
 
-        return ParseOrNull<T>(predicateString, coercedValue);
-    }
-
-    /// <summary>
-    ///     Validates <paramref name="value" /> for <paramref name="operation" /> and coerces it to the property's
-    ///     CLR type (an element-typed array for In/NotIn).
-    /// </summary>
-    /// <returns><see langword="false" /> when the value is unusable for the property.</returns>
-    private static bool TryCoerceFilterValue(Type propType, Ops operation, object? value, out object? coercedValue)
-    {
-        coercedValue = value;
-
-        // Validate array value for In/NotIn operations
-        if (!DynamicPredicateBuilderExtensions.ValidateArrayValue(value, operation))
-            return false;
-
-        // Coerce a string collection for In/NotIn element-wise up front, so the string[] a query string yields
-        // becomes the typed array both the enum validation below and the Dynamic LINQ Contains() clause need.
-        // A collection of any other element type is left untouched for the checks below to accept (an already
-        // typed OrderStatus[]) or skip (an int[] for an enum property - element-wise coercion of non-string
-        // elements remains out of scope, DRK-39).
-        var isArrayOperation = operation is Ops.In or Ops.NotIn;
-        if (isArrayOperation && value is IEnumerable<string> textValues
-            && !propType.TryCoerceArray(textValues, out coercedValue))
-            return false;
-
-        // Validate enum value if needed
-        if (!propType.ValidateEnumValue(coercedValue))
-            return false;
-
-        // Coerce scalar values (e.g. strings) to the property's CLR type; In/NotIn arrays are already typed
-        return isArrayOperation || propType.TryCoerceValue(value, out coercedValue);
-    }
-
-    /// <summary>
-    ///     Parses a Dynamic LINQ predicate string, passing <paramref name="value" /> as <c>@0</c> when it is set.
-    /// </summary>
-    /// <returns>The parsed predicate, or <see langword="null" /> when the parser rejects the clause.</returns>
-    private static Expression<Func<T, bool>>? ParseOrNull<T>(string predicateString, object? value)
-    {
         try
         {
             // Use System.Linq.Dynamic.Core to parse the predicate string
             // For In/NotIn, value is the array passed as @0 parameter
-            return value == null
+            return coercedValue == null
                 ? DynamicExpressionParser.ParseLambda<T, bool>(ParameterizedConfig, false, predicateString)
-                : DynamicExpressionParser.ParseLambda<T, bool>(ParameterizedConfig, false, predicateString, value);
+                : DynamicExpressionParser.ParseLambda<T, bool>(ParameterizedConfig, false, predicateString,
+                    coercedValue);
         }
         catch (ParseException)
         {
             // The clause resolved a property but the parser rejected the comparison — a navigation property
-            // matched against a scalar value ("Category == \"x\"") or a non-nullable value type compared to
-            // null being the reachable cases. This is one more kind of unusable condition, and it gets the
-            // same answer as every other one: null, so DynamicAnd skips it and TryBuildPredicate reports it,
-            // instead of the exception surfacing as a 500 out of an endpoint that was handed nothing but a
-            // query string.
+            // matched against a scalar value ("Category == \"x\"") being the reachable case. This is one more
+            // kind of unusable condition, and it gets the same answer as every other one: null, so DynamicAnd
+            // skips it and TryBuildPredicate reports it, instead of the exception surfacing as a 500 out of an
+            // endpoint that was handed nothing but a query string.
             return null;
         }
     }
