@@ -86,9 +86,18 @@ public class AzureStorageBlobServiceTest(AzureStorageBlobServiceFixture fixture)
     }
 
     [Fact]
-    public async Task ListFile() =>
+    public async Task ListFile()
+    {
+        // Saves its own blob so the listing is never empty because of test order on the shared container.
+        await _adapter.SaveAsync(
+            new BlobDetails.BlobData($"list-root-{Guid.NewGuid()}.txt", BinaryData.FromString("test"))
+            {
+                ContentType = "text/plain"
+            });
+
         (await _adapter.ListItemsAsync(new BlobRequest("/") { Type = BlobTypes.Directory }).ToListAsync()).Count
-        .ShouldBeGreaterThanOrEqualTo(1);
+            .ShouldBeGreaterThanOrEqualTo(1);
+    }
 
     [Fact]
     public async Task ListItemsAsync_MultipleFilesInFolder_ReturnsDistinctPerItemNames()
