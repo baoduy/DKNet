@@ -162,6 +162,23 @@ public class EncryptedPropertyRedactionTests
     }
 
     [Fact]
+    public async Task EncryptedPropertyRedaction_DeletedEntity_RedactsOldValueAndKeepsPlaintextControl()
+    {
+        await using var ctx = new EncryptedAuditDbContext(BuildOptions(NewDbPath()));
+        var entry = await SeedAndModifyAsync(ctx);
+
+        var log = entry.BuildAuditLog(EntityState.Deleted, AuditLogBehaviour.IncludeAllAuditedEntities,
+            AuditPropertyPolicy.RedactSensitive)!;
+
+        var redacted = log.Changes.Single(c => c.FieldName == nameof(EncryptedAuditEntity.Iban));
+        redacted.OldValue.ShouldBe(SensitiveDataPatterns.RedactedValue);
+        redacted.NewValue.ShouldBeNull();
+        var plaintext = log.Changes.Single(c => c.FieldName == nameof(EncryptedAuditEntity.BranchName));
+        plaintext.OldValue.ShouldBe("Branch-1");
+        plaintext.NewValue.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task EncryptedPropertyRedaction_WinsOverAuditLogAttribute_IsRedacted()
     {
         await using var ctx = new EncryptedAuditDbContext(BuildOptions(NewDbPath()));
