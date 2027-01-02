@@ -151,24 +151,16 @@ internal sealed class PassingFilter : GlobalQueryFilter
     #endregion
 }
 
+/// <summary>A filter that opts out of <c>IsIgnoreQueryFilters</c> bypass; it targets no entity type.</summary>
 internal sealed class NonIgnorableFilter : GlobalQueryFilter
 {
-    #region Properties
-
     public override string FilterKey => nameof(NonIgnorableFilter);
 
     public override bool IsIgnorable => false;
 
-    #endregion
-
-    #region Methods
-
-    protected override IEnumerable<IMutableEntityType> GetEntityTypes(ModelBuilder modelBuilder) =>
-        modelBuilder.Model.GetEntityTypes().Where(t => t.ClrType == typeof(FilterableEntity));
+    protected override IEnumerable<IMutableEntityType> GetEntityTypes(ModelBuilder modelBuilder) => [];
 
     protected override Expression<Func<TEntity, bool>>? HasQueryFilter<TEntity>(DbContext context) => null;
-
-    #endregion
 }
 
 internal sealed class ThrowingFilterDbContext(DbContextOptions<ThrowingFilterDbContext> options) : DbContext(options)
