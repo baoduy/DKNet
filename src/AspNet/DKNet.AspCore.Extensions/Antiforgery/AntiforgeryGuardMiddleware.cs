@@ -94,7 +94,8 @@ internal sealed class AntiforgeryGuardMiddleware(
         var pd = ErrorProblemFactory.Create(StatusCodes.Status400BadRequest, errorContext, traceId, options: null);
 
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
-        return context.Response.WriteAsJsonAsync(pd, options: null, contentType: "application/problem+json");
+        return context.Response.WriteAsJsonAsync(
+            pd, options: null, contentType: "application/problem+json", context.RequestAborted);
     }
 
     private sealed class ValidFeature : IAntiforgeryValidationFeature

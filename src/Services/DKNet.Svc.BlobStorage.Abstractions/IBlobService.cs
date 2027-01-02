@@ -186,9 +186,8 @@ public abstract class BlobService(BlobServiceOptions options) : IBlobService
     public virtual async Task<BlobDetails.BlobResult?> GetItemAsync(BlobRequest blob,
         CancellationToken cancellationToken = default)
     {
-        await foreach (var item in ListItemsAsync(blob, cancellationToken)) return item;
-
-        return null;
+        await using var items = ListItemsAsync(blob, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        return await items.MoveNextAsync() ? items.Current : null;
     }
 
     /// <summary>

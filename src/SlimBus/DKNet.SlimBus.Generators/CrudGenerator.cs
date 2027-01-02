@@ -263,31 +263,8 @@ internal static class CrudModelBuilder
                 createCandidates.Add((method, createAttribute, isConstructor));
             }
 
-            if (isConstructor) continue;
-
-            var updateAttribute = GetAttribute(method, CrudUpdateAttributeFullName);
-            var actionAttribute = GetAttribute(method, CrudActionAttributeFullName);
-            if (updateAttribute is null && actionAttribute is null) continue;
-
-            hasAnyCrudMember = true;
-
-            // Both annotations on one member is never silently resolved in favour of either — the member
-            // is reported and emitted as neither an update nor an action (spec §3.8 / DKCRUDGEN007).
-            if (updateAttribute is not null && actionAttribute is not null)
-            {
-                diagnostics.Add(Diagnostic.Create(CrudDiagnostics.BothUpdateAndAction, Location.None, type.Name, method.Name));
-                continue;
-            }
-
-            if (updateAttribute is not null)
-            {
-                if (EnsurePublic(method, type, diagnostics))
-                    updateMembers.Add(BuildMemberModel(type, method, updateAttribute, isConstructor: false, isAction: false, handlerOverrides, diagnostics));
-            }
-            else if (EnsurePublic(method, type, diagnostics))
-            {
-                actionMembers.Add(BuildMemberModel(type, method, actionAttribute!, isConstructor: false, isAction: true, handlerOverrides, diagnostics));
-            }
+            if (!isConstructor && AddUpdateOrActionMember(type, method, updateMembers, actionMembers, handlerOverrides, diagnostics))
+                hasAnyCrudMember = true;
         }
 
         CheckDuplicateRouteSegments(type, updateMembers, actionMembers, diagnostics);
@@ -295,17 +272,7 @@ internal static class CrudModelBuilder
 
         if (!hasAnyCrudMember) return null;
 
-        CrudMemberModel? createMember = null;
-        if (createCandidates.Count > 1)
-        {
-            diagnostics.Add(Diagnostic.Create(CrudDiagnostics.MultipleCrudCreate, Location.None, type.Name));
-        }
-        else if (createCandidates.Count == 1)
-        {
-            var (member, attribute, isConstructor) = createCandidates[0];
-            if (EnsurePublic(member, type, diagnostics))
-                createMember = BuildMemberModel(type, member, attribute, isConstructor, isAction: false, handlerOverrides, diagnostics);
-        }
+        var createMember = ResolveCreateMember(type, createCandidates, handlerOverrides, diagnostics);
 
         var keyFullName = ResolveKeyFullName(type);
         if (keyFullName is null)
@@ -315,19 +282,9 @@ internal static class CrudModelBuilder
         }
 
         var entityKey = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        if (!dtoLookup.TryGetValue(entityKey, out var dtos) || dtos.Count == 0)
-        {
-            diagnostics.Add(Diagnostic.Create(CrudDiagnostics.NoDtoFound, Location.None, type.Name));
-            return null;
-        }
+        var dto = ResolveSingleDto(type, entityKey, dtoLookup, diagnostics);
+        if (dto is null) return null;
 
-        if (dtos.Count > 1)
-        {
-            diagnostics.Add(Diagnostic.Create(CrudDiagnostics.MultipleDtosFound, Location.None, type.Name));
-            return null;
-        }
-
-        var dto = dtos[0];
         var entityModel = new CrudEntityModel(
             entityKey,
             type.Name,
@@ -345,6 +302,79 @@ internal static class CrudModelBuilder
         }
 
         return entityModel;
+    }
+
+    // Adds an ordinary method annotated [CrudUpdate] or [CrudAction] to its list; returns whether it carried
+    // either annotation at all (reported or not).
+    private static bool AddUpdateOrActionMember(
+        INamedTypeSymbol type,
+        IMethodSymbol method,
+        ImmutableArray<CrudMemberModel>.Builder updateMembers,
+        ImmutableArray<CrudMemberModel>.Builder actionMembers,
+        Dictionary<string, Location> handlerOverrides,
+        ImmutableArray<Diagnostic>.Builder diagnostics)
+    {
+        var updateAttribute = GetAttribute(method, CrudUpdateAttributeFullName);
+        var actionAttribute = GetAttribute(method, CrudActionAttributeFullName);
+        if (updateAttribute is null && actionAttribute is null) return false;
+
+        // Both annotations on one member is never silently resolved in favour of either — the member
+        // is reported and emitted as neither an update nor an action (spec §3.8 / DKCRUDGEN007).
+        if (updateAttribute is not null && actionAttribute is not null)
+        {
+            diagnostics.Add(Diagnostic.Create(CrudDiagnostics.BothUpdateAndAction, Location.None, type.Name, method.Name));
+            return true;
+        }
+
+        if (!EnsurePublic(method, type, diagnostics)) return true;
+
+        if (updateAttribute is not null)
+            updateMembers.Add(BuildMemberModel(type, method, updateAttribute, isConstructor: false, isAction: false, handlerOverrides, diagnostics));
+        else
+            actionMembers.Add(BuildMemberModel(type, method, actionAttribute!, isConstructor: false, isAction: true, handlerOverrides, diagnostics));
+
+        return true;
+    }
+
+    private static CrudMemberModel? ResolveCreateMember(
+        INamedTypeSymbol type,
+        List<(IMethodSymbol Member, AttributeData Attribute, bool IsConstructor)> createCandidates,
+        Dictionary<string, Location> handlerOverrides,
+        ImmutableArray<Diagnostic>.Builder diagnostics)
+    {
+        if (createCandidates.Count > 1)
+        {
+            diagnostics.Add(Diagnostic.Create(CrudDiagnostics.MultipleCrudCreate, Location.None, type.Name));
+            return null;
+        }
+
+        if (createCandidates.Count == 0) return null;
+
+        var (member, attribute, isConstructor) = createCandidates[0];
+        return EnsurePublic(member, type, diagnostics)
+            ? BuildMemberModel(type, member, attribute, isConstructor, isAction: false, handlerOverrides, diagnostics)
+            : null;
+    }
+
+    private static INamedTypeSymbol? ResolveSingleDto(
+        INamedTypeSymbol type,
+        string entityKey,
+        Dictionary<string, List<INamedTypeSymbol>> dtoLookup,
+        ImmutableArray<Diagnostic>.Builder diagnostics)
+    {
+        if (!dtoLookup.TryGetValue(entityKey, out var dtos) || dtos.Count == 0)
+        {
+            diagnostics.Add(Diagnostic.Create(CrudDiagnostics.NoDtoFound, Location.None, type.Name));
+            return null;
+        }
+
+        if (dtos.Count > 1)
+        {
+            diagnostics.Add(Diagnostic.Create(CrudDiagnostics.MultipleDtosFound, Location.None, type.Name));
+            return null;
+        }
+
+        return dtos[0];
     }
 
     private static bool EnsurePublic(ISymbol member, INamedTypeSymbol type, ImmutableArray<Diagnostic>.Builder diagnostics)
@@ -487,22 +517,27 @@ internal static class CrudModelBuilder
         {
             ct.ThrowIfCancellationRequested();
             foreach (var typeDeclaration in tree.GetRoot(ct).DescendantNodes().OfType<TypeDeclarationSyntax>())
-            {
-                if (typeDeclaration.BaseList is null) continue;
-
-                foreach (var baseType in typeDeclaration.BaseList.Types)
-                {
-                    var handlerGeneric = AsIHandlerGeneric(baseType.Type);
-                    if (handlerGeneric is null || handlerGeneric.TypeArgumentList.Arguments.Count != 2) continue;
-
-                    var requestName = SimpleTypeName(handlerGeneric.TypeArgumentList.Arguments[0]);
-                    if (requestName is not null)
-                        overrides[requestName] = typeDeclaration.Identifier.GetLocation();
-                }
-            }
+                AddHandlerOverrides(typeDeclaration, overrides);
         }
 
         return overrides;
+    }
+
+    // Records typeDeclaration's location under the request name of every IHandler<TRequest, TResponse> it
+    // lists in its base list.
+    private static void AddHandlerOverrides(TypeDeclarationSyntax typeDeclaration, Dictionary<string, Location> overrides)
+    {
+        if (typeDeclaration.BaseList is null) return;
+
+        foreach (var baseType in typeDeclaration.BaseList.Types)
+        {
+            var handlerGeneric = AsIHandlerGeneric(baseType.Type);
+            if (handlerGeneric is null || handlerGeneric.TypeArgumentList.Arguments.Count != 2) continue;
+
+            var requestName = SimpleTypeName(handlerGeneric.TypeArgumentList.Arguments[0]);
+            if (requestName is not null)
+                overrides[requestName] = typeDeclaration.Identifier.GetLocation();
+        }
     }
 
     // Unwraps a (possibly qualified, e.g. "Fluents.Requests.IHandler<...>") base-type reference down to
@@ -606,8 +641,10 @@ internal static class CrudModelBuilder
         }
 
         foreach (var child in ns.GetNamespaceMembers())
-        foreach (var type in GetAllTypes(child))
-            yield return type;
+        {
+            foreach (var type in GetAllTypes(child))
+                yield return type;
+        }
     }
 
     private static IEnumerable<INamedTypeSymbol> GetNestedTypes(INamedTypeSymbol type)

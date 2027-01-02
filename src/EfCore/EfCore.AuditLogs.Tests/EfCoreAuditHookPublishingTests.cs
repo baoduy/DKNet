@@ -189,7 +189,10 @@ public class EfCoreAuditHookPublishingTests
         e.SetCreatedOn("creator");
         ctx.Add(e);
 
-        await ctx.SaveChangesAsync(); // must not throw with no publishers registered
+        var rows = await ctx.SaveChangesAsync(); // must not throw with no publishers registered
+
+        rows.ShouldBe(1);
+        (await ctx.Set<TestAuditEntity>().AsNoTracking().CountAsync(x => x.Name == "NoPubs")).ShouldBe(1);
     }
 
     #endregion

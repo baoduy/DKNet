@@ -57,27 +57,7 @@ internal static class AttributeSourceFormatter
             return "null!";
 
         if (arg.Kind == TypedConstantKind.Array)
-        {
-            // An implicitly-typed `new[] { ... }` fails to compile for an empty array (CS0826: no best
-            // type found) or an array containing only a null element (CS1503 — a lone `null!` carries no
-            // inferable type) — both real shapes for a non-`params` array constructor argument. Naming the argument's own declared element type sidesteps inference
-            // entirely. The untyped `new[] { ` fallback below is defensive rather than reachable: an attribute
-            // constructor whose array parameter has an unresolved element type never binds to an
-            // Array-kind TypedConstant in practice — Roslyn instead collapses the whole argument to
-            // TypedConstantKind.Error (undeclared element type), leaves AttributeConstructor/
-            // ConstructorArguments empty (missing-assembly-reference element type), or resolves cleanly
-            // with IsNull true (ambiguous overload picks the valid one) — verified empirically against
-            // five constructions rather than assumed.
-            // Fully qualified because the generated files' usings do not cover arbitrary namespaces — an
-            // element type from any other namespace would not resolve otherwise. FullyQualifiedFormat sets
-            // UseSpecialTypes, so `string` still renders `string`.
-            var elementTypeName = arg.Type is IArrayTypeSymbol { ElementType.TypeKind: not TypeKind.Error } arrayType
-                ? arrayType.ElementType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
-                : null;
-
-            var prefix = elementTypeName is not null ? $"new {elementTypeName}[] {{ " : "new[] { ";
-            return prefix + string.Join(", ", arg.Values.Select(FormatArgument)) + " }";
-        }
+            return FormatArray(arg);
 
         // TypedConstant.Kind — not the parameter's declared SpecialType — is the only discriminator that
         // reaches every typeof(...) shape: object-typed and array-element parameters share Kind.Type with
@@ -89,81 +69,120 @@ internal static class AttributeSourceFormatter
         }
 
         if (arg.Kind == TypedConstantKind.Enum && arg.Type is not null)
-        {
-            // arg.Value is the boxed underlying integer and arg.Type.Name carries no namespace, so both
-            // resolving the actual member and qualifying the enum type are required for the emitted
-            // argument to compile outside the generated files' usings. A flags combination or an
-            // out-of-range value has no single matching field — fall back to a parenthesised cast, which
-            // still compiles for any integral underlying type.
-            var qualifiedEnumType = arg.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            var matchingMember = arg.Type.GetMembers()
-                .OfType<IFieldSymbol>()
-                .FirstOrDefault(f => f.HasConstantValue && Equals(f.ConstantValue, arg.Value));
+            return FormatEnum(arg.Type, arg.Value);
 
-            return matchingMember is not null
-                ? $"{qualifiedEnumType}.{matchingMember.Name}"
-                : $"(({qualifiedEnumType}){arg.Value})";
-        }
+        return FormatValue(arg.Value);
+    }
 
-        if (arg.Value is string stringValue)
+    private static string FormatArray(TypedConstant arg)
+    {
+        // An implicitly-typed `new[] { ... }` fails to compile for an empty array (CS0826: no best
+        // type found) or an array containing only a null element (CS1503 — a lone `null!` carries no
+        // inferable type) — both real shapes for a non-`params` array constructor argument. Naming the argument's own declared element type sidesteps inference
+        // entirely. The untyped `new[] { ` fallback below is defensive rather than reachable: an attribute
+        // constructor whose array parameter has an unresolved element type never binds to an
+        // Array-kind TypedConstant in practice — Roslyn instead collapses the whole argument to
+        // TypedConstantKind.Error (undeclared element type), leaves AttributeConstructor/
+        // ConstructorArguments empty (missing-assembly-reference element type), or resolves cleanly
+        // with IsNull true (ambiguous overload picks the valid one) — verified empirically against
+        // five constructions rather than assumed.
+        // Fully qualified because the generated files' usings do not cover arbitrary namespaces — an
+        // element type from any other namespace would not resolve otherwise. FullyQualifiedFormat sets
+        // UseSpecialTypes, so `string` still renders `string`.
+        var elementTypeName = arg.Type is IArrayTypeSymbol { ElementType.TypeKind: not TypeKind.Error } arrayType
+            ? arrayType.ElementType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+            : null;
+
+        var prefix = elementTypeName is not null ? $"new {elementTypeName}[] {{ " : "new[] { ";
+        return prefix + string.Join(", ", arg.Values.Select(FormatArgument)) + " }";
+    }
+
+    private static string FormatEnum(ITypeSymbol enumType, object? value)
+    {
+        // The value is the boxed underlying integer and enumType.Name carries no namespace, so both
+        // resolving the actual member and qualifying the enum type are required for the emitted
+        // argument to compile outside the generated files' usings. A flags combination or an
+        // out-of-range value has no single matching field — fall back to a parenthesised cast, which
+        // still compiles for any integral underlying type.
+        var qualifiedEnumType = enumType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var matchingMember = enumType.GetMembers()
+            .OfType<IFieldSymbol>()
+            .FirstOrDefault(f => f.HasConstantValue && Equals(f.ConstantValue, value));
+
+        return matchingMember is not null
+            ? $"{qualifiedEnumType}.{matchingMember.Name}"
+            : $"(({qualifiedEnumType}){value})";
+    }
+
+    private static string FormatValue(object? value)
+    {
+        switch (value)
         {
             // SymbolDisplay.FormatPrimitive escapes '\' and control characters as well as '"' — a
             // hand-rolled Replace("\"", "\\\"") missed both.
-            return SymbolDisplay.FormatPrimitive(stringValue, quoteStrings: true, useHexadecimalNumbers: false);
-        }
+            case string stringValue:
+                return SymbolDisplay.FormatPrimitive(stringValue, quoteStrings: true, useHexadecimalNumbers: false);
 
-        // `System.Boolean` does not implement `IFormattable`, so this arm's position relative to the
-        // `IFormattable` arm below is immaterial — a boolean never reaches that arm either way. It exists
-        // because without it a boolean falls through to the default `arg.Value?.ToString()` and emits
-        // `True`/`False`, which do not bind to a `bool` attribute parameter. The BooleanArgument_* facts
-        // pin the emitted text and close the arm's 0-of-2 branch gap.
-        if (arg.Value is bool boolValue)
-        {
-            return boolValue ? "true" : "false";
-        }
+            // `System.Boolean` does not implement `IFormattable`, so a boolean never reaches the
+            // `IFormattable` arm in FormatIntegral. This arm exists because without it a boolean falls
+            // through to the default `ToString()` and emits `True`/`False`, which do not bind to a `bool`
+            // attribute parameter. The BooleanArgument_* facts pin the emitted text.
+            case bool boolValue:
+                return boolValue ? "true" : "false";
 
-        if (arg.Value is char charValue)
-        {
             // Same escaping gap as the string arm — a raw `'{c}'` breaks for `'`, `\`, and control
             // characters.
-            return SymbolDisplay.FormatPrimitive(charValue, quoteStrings: true, useHexadecimalNumbers: false);
+            case char charValue:
+                return SymbolDisplay.FormatPrimitive(charValue, quoteStrings: true, useHexadecimalNumbers: false);
+
+            // Every numeric constant must re-parse as its own type, so the bound constructor overload and
+            // each boxed value stay the same: an unsuffixed decimal-point literal binds to `double`, not
+            // `float`/`decimal` (CS0664); an unsuffixed whole number binds to `int`; and `NaN`/`±Infinity`
+            // have no C# literal form at all. These arms run ahead of the generic `IFormattable` arm in
+            // FormatIntegral, which only `int` still reaches.
+            case float floatValue:
+                return FormatFloat(floatValue);
+            case double doubleValue:
+                return FormatDouble(doubleValue);
+            case decimal decimalValue:
+                return SymbolDisplay.FormatPrimitive(decimalValue, quoteStrings: false, useHexadecimalNumbers: false) + "m";
+            default:
+                return FormatIntegral(value);
         }
+    }
 
-        // Every numeric constant must re-parse as its own type, so the bound constructor overload and
-        // each boxed value stay the same: an unsuffixed decimal-point literal binds to `double`, not
-        // `float`/`decimal` (CS0664); an unsuffixed whole number binds to `int`; and `NaN`/`±Infinity`
-        // have no C# literal form at all. These arms run ahead of the generic `IFormattable` arm below,
-        // which only `int` still reaches.
-        if (arg.Value is float floatValue)
-        {
-            if (float.IsNaN(floatValue))
-                return "float.NaN";
-            if (float.IsPositiveInfinity(floatValue))
-                return "float.PositiveInfinity";
-            if (float.IsNegativeInfinity(floatValue))
-                return "float.NegativeInfinity";
+    private static string FormatFloat(float floatValue)
+    {
+        if (float.IsNaN(floatValue))
+            return "float.NaN";
+        if (float.IsPositiveInfinity(floatValue))
+            return "float.PositiveInfinity";
+        if (float.IsNegativeInfinity(floatValue))
+            return "float.NegativeInfinity";
 
-            return SymbolDisplay.FormatPrimitive(floatValue, quoteStrings: false, useHexadecimalNumbers: false) + "f";
-        }
+        return SymbolDisplay.FormatPrimitive(floatValue, quoteStrings: false, useHexadecimalNumbers: false) + "f";
+    }
 
-        if (arg.Value is double doubleValue)
-        {
-            if (double.IsNaN(doubleValue))
-                return "double.NaN";
-            if (double.IsPositiveInfinity(doubleValue))
-                return "double.PositiveInfinity";
-            if (double.IsNegativeInfinity(doubleValue))
-                return "double.NegativeInfinity";
+    private static string FormatDouble(double doubleValue)
+    {
+        if (double.IsNaN(doubleValue))
+            return "double.NaN";
+        if (double.IsPositiveInfinity(doubleValue))
+            return "double.PositiveInfinity";
+        if (double.IsNegativeInfinity(doubleValue))
+            return "double.NegativeInfinity";
 
-            // A finite double with a fraction or exponent already reads back as `double` and keeps its
-            // text; a whole number gets `.0` so it does not rebind to `int` (e.g. Range(0.0, 100.0)).
-            var doubleText = doubleValue.ToString(null, CultureInfo.InvariantCulture);
-            return doubleText.IndexOfAny(['.', 'E', 'e']) < 0 ? doubleText + ".0" : doubleText;
-        }
+        // A finite double with a fraction or exponent already reads back as `double` and keeps its
+        // text; a whole number gets `.0` so it does not rebind to `int` (e.g. Range(0.0, 100.0)).
+        var doubleText = doubleValue.ToString(null, CultureInfo.InvariantCulture);
+        return doubleText.IndexOfAny(['.', 'E', 'e']) < 0 ? doubleText + ".0" : doubleText;
+    }
 
+    private static string FormatIntegral(object? value)
+    {
         // Integral types other than `int` have no literal of their own type for small values: `long`,
         // `uint` and `ulong` take a suffix, the narrower types a cast.
-        switch (arg.Value)
+        switch (value)
         {
             case long longValue:
                 return longValue.ToString(CultureInfo.InvariantCulture) + "L";
@@ -179,19 +198,10 @@ internal static class AttributeSourceFormatter
                 return $"((byte){byteValue.ToString(CultureInfo.InvariantCulture)})";
             case sbyte sbyteValue:
                 return $"((sbyte){sbyteValue.ToString(CultureInfo.InvariantCulture)})";
+            case IFormattable formattableValue:
+                return formattableValue.ToString(null, CultureInfo.InvariantCulture);
+            default:
+                return value?.ToString() ?? "null";
         }
-
-        if (arg.Value is decimal decimalValue)
-        {
-            return SymbolDisplay.FormatPrimitive(decimalValue, quoteStrings: false, useHexadecimalNumbers: false) + "m";
-        }
-
-        if (arg.Value is IFormattable formattableValue)
-        {
-            return formattableValue.ToString(null, CultureInfo.InvariantCulture);
-        }
-
-        // Default: ToString
-        return arg.Value?.ToString() ?? "null";
     }
 }

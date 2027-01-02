@@ -16,9 +16,6 @@ internal sealed class AutoConfigModelCustomizer(ModelCustomizer original) : IMod
         //Register Entities
         foreach (var assembly in assemblies) modelBuilder.ApplyConfigurationsFromAssembly(assembly);
 
-        //Register StaticData Of
-        //modelBuilder.RegisterDataSeeding(assemblies);
-
         //Register Global Filter
         modelBuilder.RegisterGlobalModelBuilders(assemblies, dbContext);
 

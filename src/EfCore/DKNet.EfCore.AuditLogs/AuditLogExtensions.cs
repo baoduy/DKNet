@@ -48,57 +48,9 @@ internal static class AuditLogExtensions
             return null;
         }
 
-        //Collect the change fields.
-        var changes = new List<AuditFieldChange>();
-
-        if (originalState != EntityState.Added)
-        {
-            // For OnlyAttributedProperties, drive the loop from the precomputed attributed-property
-            // list instead of scanning every property on the entity.
-            var propertiesToScan = propertyPolicy == AuditPropertyPolicy.OnlyAttributedProperties
-                ? plan.AttributedPropertyNames.Select(entry.Property)
-                : entry.Properties;
-
-            foreach (var prop in propertiesToScan)
-            {
-                var propPlan = plan.Properties[prop.Metadata.Name];
-
-                // NEW: skip property-level IgnoreAuditLogAttribute
-                if (propPlan.Ignore)
-                {
-                    continue;
-                }
-
-                var isSensitive = propPlan.Sensitive;
-
-                var name = prop.Metadata.Name;
-                var oldVal = prop.OriginalValue;
-                var newVal = prop.CurrentValue;
-
-                if (originalState == EntityState.Deleted)
-                {
-                    changes.Add(
-                        new AuditFieldChange
-                        {
-                            FieldName = name,
-                            OldValue = isSensitive ? SensitiveDataPatterns.RedactedValue : oldVal,
-                            NewValue = null
-                        });
-                    continue;
-                }
-
-                if (prop.IsModified || !Equals(oldVal, newVal))
-                {
-                    changes.Add(
-                        new AuditFieldChange
-                        {
-                            FieldName = name,
-                            OldValue = isSensitive ? SensitiveDataPatterns.RedactedValue : oldVal,
-                            NewValue = isSensitive ? SensitiveDataPatterns.RedactedValue : newVal
-                        });
-                }
-            }
-        }
+        var changes = originalState == EntityState.Added
+            ? []
+            : CollectChanges(entry, originalState, propertyPolicy, plan);
 
         // Determine action
         var action = originalState switch
@@ -119,6 +71,76 @@ internal static class AuditLogExtensions
             EntityName = entry.Entity.GetType().Name,
             Action = action,
             Changes = changes
+        };
+    }
+
+    /// <summary>
+    ///     Collects the field changes of a modified or deleted entry, honouring property-level
+    ///     ignore/sensitive metadata from <paramref name="plan" />.
+    /// </summary>
+    private static List<AuditFieldChange> CollectChanges(
+        EntityEntry entry,
+        EntityState originalState,
+        AuditPropertyPolicy propertyPolicy,
+        EntityAuditPlan plan)
+    {
+        var changes = new List<AuditFieldChange>();
+
+        // For OnlyAttributedProperties, drive the loop from the precomputed attributed-property
+        // list instead of scanning every property on the entity.
+        var propertiesToScan = propertyPolicy == AuditPropertyPolicy.OnlyAttributedProperties
+            ? plan.AttributedPropertyNames.Select(entry.Property)
+            : entry.Properties;
+
+        foreach (var prop in propertiesToScan)
+        {
+            var propPlan = plan.Properties[prop.Metadata.Name];
+
+            // skip property-level IgnoreAuditLogAttribute
+            if (propPlan.Ignore)
+            {
+                continue;
+            }
+
+            var change = BuildChange(prop, originalState, propPlan.Sensitive);
+            if (change is not null)
+            {
+                changes.Add(change);
+            }
+        }
+
+        return changes;
+    }
+
+    /// <summary>
+    ///     Builds the change record of one property, or <see langword="null" /> when an updated
+    ///     property did not change. Sensitive values are redacted.
+    /// </summary>
+    private static AuditFieldChange? BuildChange(PropertyEntry prop, EntityState originalState, bool isSensitive)
+    {
+        var oldVal = prop.OriginalValue;
+
+        if (originalState == EntityState.Deleted)
+        {
+            return new AuditFieldChange
+            {
+                FieldName = prop.Metadata.Name,
+                OldValue = isSensitive ? SensitiveDataPatterns.RedactedValue : oldVal,
+                NewValue = null
+            };
+        }
+
+        var newVal = prop.CurrentValue;
+        if (!prop.IsModified && Equals(oldVal, newVal))
+        {
+            return null;
+        }
+
+        return new AuditFieldChange
+        {
+            FieldName = prop.Metadata.Name,
+            OldValue = isSensitive ? SensitiveDataPatterns.RedactedValue : oldVal,
+            NewValue = isSensitive ? SensitiveDataPatterns.RedactedValue : newVal
         };
     }
 

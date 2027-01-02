@@ -202,12 +202,7 @@ public static class EfCoreExtensions
             // SQL Server refuses a command on a connection with a pending local transaction unless the command is
             // enlisted in it, so join EF's current transaction (null when there is none).
             command.Transaction = context.Database.CurrentTransaction?.GetDbTransaction();
-            command.CommandText = context.IsSqlServer()
-                ? $"SELECT NEXT VALUE FOR {att.Schema}.{sequenceName}"
-                : context.IsNpgsql()
-                    ? $"SELECT nextval('{att.Schema}.\"{sequenceName}\"')"
-                    : throw new NotSupportedException(
-                        $"Provider '{context.Database.ProviderName}' is not supported for sequence value generation.");
+            command.CommandText = BuildNextValueSql(context, att.Schema, sequenceName);
 
             // Use EF Core's own (reference-counted, transaction-aware) connection management, and always release it
             // via `finally` - an unhandled exception between Open and Close must not leak the open reference and
@@ -244,5 +239,22 @@ public static class EfCoreExtensions
             // time zone or the running culture.
             return string.Format(CultureInfo.InvariantCulture, f, DateTime.UtcNow, value);
         }
+    }
+
+    /// <summary>
+    ///     Builds the provider's "next sequence value" SQL; the schema and name come from <c>[SqlSequence]</c>
+    ///     metadata, never from input.
+    /// </summary>
+    /// <exception cref="NotSupportedException">Thrown when the provider is neither SQL Server nor Npgsql.</exception>
+    private static string BuildNextValueSql(DbContext context, string schema, string sequenceName)
+    {
+        if (context.IsSqlServer())
+            return $"SELECT NEXT VALUE FOR {schema}.{sequenceName}";
+
+        if (context.IsNpgsql())
+            return $"SELECT nextval('{schema}.\"{sequenceName}\"')";
+
+        throw new NotSupportedException(
+            $"Provider '{context.Database.ProviderName}' is not supported for sequence value generation.");
     }
 }

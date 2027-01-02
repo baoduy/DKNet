@@ -27,7 +27,6 @@ public sealed class MerchantBalance : DomainEntity, IBalanceAmounts
 
     #region Properties
 
-    //public decimal TotalAmount { get; private set; }
     public decimal AvailableAmount { get; private set; }
 
     public int AvailableCount { get; private set; }

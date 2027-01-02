@@ -48,28 +48,41 @@ internal static class SpecificationExtensions
         // by the abstract base class are recognised here.
         if (specification is Specification<TEntity> s)
         {
-            if (s.OrderByClauses.Count > 0)
-            {
-                // Declared-sequence ordering: apply mixed-direction clauses in the order they were added.
-                IOrderedQueryable<TEntity>? ordered = null;
-                foreach (var clause in s.OrderByClauses)
-                    ordered = ordered is null
-                        ? clause.Direction == ListSortDirection.Ascending
-                            ? queryable.OrderBy(clause.KeySelector)
-                            : queryable.OrderByDescending(clause.KeySelector)
-                        : clause.Direction == ListSortDirection.Ascending
-                            ? ordered.ThenBy(clause.KeySelector)
-                            : ordered.ThenByDescending(clause.KeySelector);
-
-                queryable = ordered!;
-            }
-
+            queryable = ApplyOrdering(queryable, s);
             if (s.IsReadOnly) queryable = queryable.AsNoTracking();
             if (s.SkipCount is { } skip) queryable = queryable.Skip(skip);
             if (s.TakeCount is { } take) queryable = queryable.Take(take);
         }
 
         return queryable;
+    }
+
+    /// <summary>
+    ///     Declared-sequence ordering: applies mixed-direction clauses in the order they were added
+    ///     (<c>OrderBy</c> for the first, <c>ThenBy</c> for the rest). No clause leaves the query unordered.
+    /// </summary>
+    private static IQueryable<TEntity> ApplyOrdering<TEntity>(IQueryable<TEntity> queryable, Specification<TEntity> spec)
+        where TEntity : class
+    {
+        IOrderedQueryable<TEntity>? ordered = null;
+        foreach (var clause in spec.OrderByClauses)
+        {
+            var ascending = clause.Direction == ListSortDirection.Ascending;
+            if (ordered is null)
+            {
+                ordered = ascending
+                    ? queryable.OrderBy(clause.KeySelector)
+                    : queryable.OrderByDescending(clause.KeySelector);
+            }
+            else
+            {
+                ordered = ascending
+                    ? ordered.ThenBy(clause.KeySelector)
+                    : ordered.ThenByDescending(clause.KeySelector);
+            }
+        }
+
+        return ordered ?? queryable;
     }
 
     public static void EnsureSpecHasOrdering<TEntity>(this ISpecification<TEntity> specification)

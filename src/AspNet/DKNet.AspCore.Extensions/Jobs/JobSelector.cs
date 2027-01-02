@@ -26,20 +26,19 @@ public static class JobSelector
         ArgumentNullException.ThrowIfNull(knownJobNames);
 
         string? requestedJobName = null;
-        for (var i = 0; i < args.Count; i++)
+        var i = 0;
+        while (i < args.Count)
         {
-            var arg = args[i];
-            if (arg.StartsWith('-'))
+            var arg = args[i++];
+            if (!arg.StartsWith('-'))
             {
-                // "--name=value" already carries its value; only the separated "--name value" form takes the
-                // next argument, and that value is never itself a job name.
-                if (!arg.Contains('=', StringComparison.Ordinal)) i++;
-
-                continue;
+                requestedJobName = arg;
+                break;
             }
 
-            requestedJobName = arg;
-            break;
+            // "--name=value" already carries its value; only the separated "--name value" form takes the
+            // next argument, and that value is never itself a job name.
+            if (!arg.Contains('=', StringComparison.Ordinal)) i++;
         }
 
         var jobName = knownJobNames.FirstOrDefault(name =>

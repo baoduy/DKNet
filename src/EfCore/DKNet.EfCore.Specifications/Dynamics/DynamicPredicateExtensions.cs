@@ -74,30 +74,11 @@ public static class DynamicPredicateExtensions
             }
         }
 
-        // Validate array value for In/NotIn operations
-        if (!DynamicPredicateBuilderExtensions.ValidateArrayValue(value, operation))
-            return null;
-
-        // Coerce a string collection for In/NotIn element-wise up front, so the string[] a query string yields
-        // becomes the typed array both the enum validation below and the Dynamic LINQ Contains() clause need.
-        // A collection of any other element type is left untouched for the checks below to accept (an already
-        // typed OrderStatus[]) or skip (an int[] for an enum property - element-wise coercion of non-string
-        // elements remains out of scope, DRK-39).
-        var coercedValue = value;
-        if (operation is Ops.In or Ops.NotIn && value is IEnumerable<string> textValues
-            && !propType.TryCoerceArray(textValues, out coercedValue))
+        if (!DynamicPredicateBuilderExtensions.TryCoerceFilterValue(propType, operation, value, out var coercedValue))
             return null;
 
         // Adjust operation for type
         var op = propType.AdjustOperationForValueType(operation);
-
-        // Validate enum value if needed
-        if (!propType.ValidateEnumValue(coercedValue))
-            return null;
-
-        // Coerce scalar values (e.g. strings) to the property's CLR type; In/NotIn arrays are already typed
-        if (operation is not (Ops.In or Ops.NotIn) && !propType.TryCoerceValue(value, out coercedValue))
-            return null;
 
         // Build the dynamic LINQ predicate string using shared BuildClause method
         var predicateString = DynamicPredicateBuilderExtensions.BuildClause(normalizedPath, op, coercedValue, 0);

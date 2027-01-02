@@ -143,9 +143,6 @@ internal static class ListQuery
         ArgumentNullException.ThrowIfNull(options);
 
         query = null;
-        Expression<Func<TEntity, bool>>? combined = null;
-        var search = request.Search;
-        var orderBy = request.OrderBy;
 
         // R1: an impossible window is refused before anything else — including for a type the window will
         // turn out to ignore (R2/R6) — because a self-contradictory request is a caller mistake regardless.
@@ -155,33 +152,8 @@ internal static class ListQuery
             return false;
         }
 
-        if (request.Filter is { Length: > MaxFilterCount })
-        {
-            error = $"Too many filter conditions: {request.Filter.Length}. At most {MaxFilterCount} are " +
-                    "accepted per request.";
-            return false;
-        }
-
-        foreach (var filter in request.Filter ?? [])
-        {
-            if (!TryBuild<TEntity, TModel>(filter, out var expression, out error)) return false;
-            combined = combined is null ? expression : combined.And(expression!);
-        }
-
-        // A blank search is simply absent — no condition, so the endpoint behaves exactly as it does without
-        // the parameter. A non-blank one ANDs its whole OR-group onto the filters.
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var text = search.Trim();
-            if (text.Length < MinSearchLength)
-            {
-                error = $"Search text must be at least {MinSearchLength} characters.";
-                return false;
-            }
-
-            var searchExpression = Search<TEntity, TModel>(text);
-            combined = combined is null ? searchExpression : combined.And(searchExpression);
-        }
+        if (!TryCombineFilters<TEntity, TModel>(request.Filter, out var combined, out error)) return false;
+        if (!TryAddSearch<TEntity, TModel>(request.Search, ref combined, out error)) return false;
 
         // R2/R6: the window applies only where TEntity carries audit timestamps; otherwise the bounds are
         // ignored (never refused). R3: the caller's own bounds replace the default outright; absent both, the
@@ -190,18 +162,100 @@ internal static class ListQuery
         if (windowExpression is not null)
             combined = combined is null ? windowExpression : combined.And(windowExpression);
 
-        var order = orderBy.ToPascalCase();
-        if (order.Length == 0)
-            order = null;
-        else if (!Declares<TModel>(order) || !Declares<TEntity>(order))
+        if (!TryResolveOrder<TEntity, TModel>(request.OrderBy, out var order, out error)) return false;
+
+        query = new ListQuery<TEntity>(combined, order, request.IsDescending);
+        return true;
+    }
+
+    /// <summary>ANDs every filter condition into one predicate, refusing too many conditions or an invalid one.</summary>
+    /// <typeparam name="TEntity">Entity type the conditions apply to.</typeparam>
+    /// <typeparam name="TModel">Projection model whose properties define what may be filtered.</typeparam>
+    /// <param name="filters">The requested conditions, or <see langword="null" /> when none were sent.</param>
+    /// <param name="combined">The combined predicate, or <see langword="null" /> when there is no condition.</param>
+    /// <param name="error">A caller-facing reason on failure; otherwise <see langword="null" />.</param>
+    /// <returns><see langword="true" /> when every condition was valid; otherwise <see langword="false" />.</returns>
+    private static bool TryCombineFilters<TEntity, TModel>(
+        ListFilter[]? filters,
+        out Expression<Func<TEntity, bool>>? combined,
+        out string? error)
+        where TEntity : class
+        where TModel : class
+    {
+        combined = null;
+        if (filters is { Length: > MaxFilterCount })
         {
-            error = $"Cannot sort by '{orderBy}': no such field on {typeof(TModel).Name}.";
+            error = $"Too many filter conditions: {filters.Length}. At most {MaxFilterCount} are " +
+                    "accepted per request.";
             return false;
         }
 
+        foreach (var filter in filters ?? [])
+        {
+            if (!TryBuild<TEntity, TModel>(filter, out var expression, out error)) return false;
+            combined = combined is null ? expression : combined.And(expression!);
+        }
+
         error = null;
-        query = new ListQuery<TEntity>(combined, order, request.IsDescending);
         return true;
+    }
+
+    /// <summary>ANDs the free-text search onto <paramref name="combined" />, refusing a too-short search text.</summary>
+    /// <typeparam name="TEntity">Entity type the search applies to.</typeparam>
+    /// <typeparam name="TModel">Projection model whose text fields are searched.</typeparam>
+    /// <param name="search">The requested search text; blank means no search.</param>
+    /// <param name="combined">The predicate built so far; receives the search condition.</param>
+    /// <param name="error">A caller-facing reason on failure; otherwise <see langword="null" />.</param>
+    /// <returns><see langword="true" /> when the search was absent or valid; otherwise <see langword="false" />.</returns>
+    private static bool TryAddSearch<TEntity, TModel>(
+        string? search,
+        ref Expression<Func<TEntity, bool>>? combined,
+        out string? error)
+        where TEntity : class
+        where TModel : class
+    {
+        error = null;
+
+        // A blank search is simply absent — no condition, so the endpoint behaves exactly as it does without
+        // the parameter. A non-blank one ANDs its whole OR-group onto the filters.
+        if (string.IsNullOrWhiteSpace(search)) return true;
+
+        var text = search.Trim();
+        if (text.Length < MinSearchLength)
+        {
+            error = $"Search text must be at least {MinSearchLength} characters.";
+            return false;
+        }
+
+        var searchExpression = Search<TEntity, TModel>(text);
+        combined = combined is null ? searchExpression : combined.And(searchExpression);
+        return true;
+    }
+
+    /// <summary>Resolves the requested <c>orderBy</c> field, refusing one either type does not declare.</summary>
+    /// <typeparam name="TEntity">Entity type that must declare the field.</typeparam>
+    /// <typeparam name="TModel">Projection model that must declare the field.</typeparam>
+    /// <param name="orderBy">The requested field, in any casing; blank keeps the default ordering.</param>
+    /// <param name="order">The PascalCase field, or <see langword="null" /> for the default ordering.</param>
+    /// <param name="error">A caller-facing reason on failure; otherwise <see langword="null" />.</param>
+    /// <returns><see langword="true" /> when the field was absent or valid; otherwise <see langword="false" />.</returns>
+    private static bool TryResolveOrder<TEntity, TModel>(string? orderBy, out string? order, out string? error)
+        where TEntity : class
+        where TModel : class
+    {
+        error = null;
+        order = orderBy.ToPascalCase();
+        if (order.Length == 0)
+        {
+            order = null;
+            return true;
+        }
+
+        if (Declares<TModel>(order) && Declares<TEntity>(order)) return true;
+
+        order = null;
+        error = $"Cannot sort by '{orderBy}': no such field on {typeof(TModel).Name}.";
+        return false;
     }
 
     /// <summary>
@@ -343,11 +397,8 @@ internal static class ListQuery
         // Which side(s) are bound decides the predicate's *shape*, not just its values — a template is cached
         // per (TEntity, shape) so the tree the caller-visible bound(s) sit in never carries a branch for a side
         // that is not present, and no "is this bound null" check ever has to reach the database.
-        var shape = from is not null && to is not null
-            ? WindowShape.Both
-            : from is not null
-                ? WindowShape.FromOnly
-                : WindowShape.ToOnly;
+        var shape = WindowShape.ToOnly;
+        if (from is not null) shape = to is not null ? WindowShape.Both : WindowShape.FromOnly;
 
         var template = WindowTemplates.GetOrAdd((typeof(TEntity), shape), static key => BuildWindowTemplate<TEntity>(key.Shape));
 

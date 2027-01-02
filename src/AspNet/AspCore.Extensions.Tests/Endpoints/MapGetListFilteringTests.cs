@@ -248,12 +248,15 @@ public class MapGetListFilteringTests(PagingTestHost host) : IClassFixture<Pagin
         page.TotalItemCount.ShouldBe(7);
     }
 
-    [Fact]
-    public async Task MapGetList_BlankSearch_LeavesTheListingUntouched()
+    [Theory]
+    [InlineData("")]
+    [InlineData("%20%20%20")]
+    public async Task MapGetList_BlankSearch_LeavesTheListingUntouched(string search)
     {
         // A blank search is absent, not "match nothing" — the endpoint must behave as if the parameter were
-        // never supplied, or every UI that binds an empty search box to it returns zero rows.
-        var response = await host.Client.GetAsync("/p/widgets?search=&pageSize=100");
+        // never supplied, or every UI that binds an empty search box to it returns zero rows. Whitespace-only
+        // is blank too: it must not be refused as shorter than the minimum search length.
+        var response = await host.Client.GetAsync($"/p/widgets?search={search}&pageSize=100");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         var page = await response.Content.ReadFromJsonAsync<PagedResponse<WidgetModel>>();

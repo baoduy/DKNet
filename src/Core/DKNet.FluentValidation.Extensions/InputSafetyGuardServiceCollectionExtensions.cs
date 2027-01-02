@@ -90,7 +90,7 @@ public static class InputSafetyGuardServiceCollectionExtensions
                 services.Remove(descriptor);
 
             var guard = new Guard(serviceType, requestType, inners, checkSql);
-            services.Add(new ServiceDescriptor(serviceType, guard.Create, ServiceLifetime.Scoped));
+            services.Add(new ServiceDescriptor(serviceType, guard.CreateGuard, ServiceLifetime.Scoped));
         }
 
         return services;
@@ -110,7 +110,7 @@ public static class InputSafetyGuardServiceCollectionExtensions
         ?? ActivatorUtilities.CreateInstance(provider, descriptor.ImplementationType!);
 
     /// <summary>
-    ///     One registered guard. Its descriptor's factory is <see cref="Create(IServiceProvider)" />, so a later call
+    ///     One registered guard. Its descriptor's factory is <see cref="CreateGuard(IServiceProvider)" />, so a later call
     ///     finds the guard through the factory's target and merges into it instead of wrapping it.
     /// </summary>
     private sealed class Guard(Type serviceType, Type requestType, List<ServiceDescriptor> inners, bool checkSql)
@@ -119,7 +119,7 @@ public static class InputSafetyGuardServiceCollectionExtensions
 
         public bool CheckSql { get; } = checkSql;
 
-        public object Create(IServiceProvider provider)
+        public object CreateGuard(IServiceProvider provider)
         {
             var validators = Array.CreateInstance(serviceType, Inners.Count);
             for (var i = 0; i < Inners.Count; i++)

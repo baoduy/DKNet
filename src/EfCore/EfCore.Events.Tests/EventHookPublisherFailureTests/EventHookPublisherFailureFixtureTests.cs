@@ -52,8 +52,8 @@ public class EventHookPublisherFailureFixtureTests
         // Arrange
         var fixture = new EventHookPublisherFailureFixture();
 
-        // Act & Assert - no exception means the null-connection branch is safe
-        await fixture.DisposeAsync();
+        // Act & Assert - the null-connection branch is safe
+        await Should.NotThrowAsync(async () => await fixture.DisposeAsync());
     }
 
     #endregion
